@@ -1,0 +1,27 @@
+{
+  "name": "city",
+  "private": true,
+  "version": "0.1.0",
+  "type": "module",
+  "description": "The 3D city: terrain built from real relief (IGN LiDAR HD + EMODnet), streamed and viewed in three.js.",
+  "scripts": {
+    "dev": "vite --host --port 5180",
+    "build": "tsc -b && vite build",
+    "typecheck": "tsc -b --noEmit",
+    "test": "node --import tsx --test \"src/**/*.test.ts\" \"scripts/**/*.test.ts\"",
+    "terrain:fetch": "tsx scripts/terrain/fetch.ts",
+    "terrain:build": "tsx scripts/terrain/build.ts",
+    "preview": "vite preview --port 5180",
+    "weather:fetch": "tsx scripts/weather/fetch.ts"
+  },
+  "dependencies": {
+    "three": "^0.187.0"
+  },
+  "devDependencies": {
+    "@types/node": "^26.2.0",
+    "@types/three": "^0.187.0",
+    "tsx": "^4.23.12",
+    "typescript": "^6.0.3",
+    "vite": "^8.2.1"
+  }
+}

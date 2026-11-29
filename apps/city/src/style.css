@@ -1,0 +1,512 @@
+:root {
+  --panel: rgba(16, 20, 24, 0.78);
+  --text: #e8ecef;
+  --muted: #9aa6ae;
+  --accent: #f0a640;
+  --line: rgba(255, 255, 255, 0.12);
+  color-scheme: dark;
+}
+
+* {
+  box-sizing: border-box;
+}
+
+html,
+body {
+  margin: 0;
+  height: 100%;
+  overflow: hidden;
+  background: #a9bfd6;
+  color: var(--text);
+  font: 13px/1.45 system-ui, -apple-system, 'Segoe UI', sans-serif;
+}
+
+#app,
+#app canvas {
+  display: block;
+  width: 100%;
+  height: 100%;
+}
+
+#loading {
+  position: fixed;
+  inset: 0;
+  display: grid;
+  place-items: center;
+  background: #1a2026;
+  font-size: 15px;
+  white-space: pre-line;
+  text-align: center;
+  padding: 24px;
+}
+
+.panel {
+  position: fixed;
+  background: var(--panel);
+  backdrop-filter: blur(6px);
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  padding: 10px 12px;
+}
+
+#hud {
+  top: 12px;
+  left: 12px;
+  width: 290px;
+  max-width: calc(100vw - 24px);
+  max-height: calc(100vh - 24px);
+  overflow-y: auto;
+}
+
+#hud h1 {
+  margin: 0 0 2px;
+  font-size: 14px;
+  font-weight: 600;
+}
+
+#hud .sub {
+  color: var(--muted);
+  margin-bottom: 8px;
+}
+
+#hud section {
+  border-top: 1px solid var(--line);
+  padding-top: 8px;
+  margin-top: 8px;
+}
+
+#hud dl {
+  display: grid;
+  grid-template-columns: auto 1fr;
+  gap: 1px 10px;
+  margin: 0;
+}
+
+#hud dt {
+  color: var(--muted);
+}
+
+#hud dd {
+  margin: 0;
+  font-variant-numeric: tabular-nums;
+  text-align: right;
+}
+
+#hud label {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 2px 0;
+  cursor: pointer;
+}
+
+#hud input[type='checkbox'] {
+  accent-color: var(--accent);
+}
+
+#hud input[type='range'] {
+  width: 100%;
+  accent-color: var(--accent);
+}
+
+#hud .tide {
+  display: flex;
+  justify-content: space-between;
+  color: var(--muted);
+}
+
+#hud .tide b {
+  color: var(--text);
+  font-weight: 600;
+}
+
+#hud button {
+  background: transparent;
+  border: 1px solid var(--line);
+  color: var(--text);
+  border-radius: 5px;
+  padding: 3px 8px;
+  cursor: pointer;
+  font: inherit;
+}
+
+#hud .buttons {
+  display: flex;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+
+.labels {
+  position: fixed;
+  inset: 0;
+  pointer-events: none;
+}
+
+.scale-label {
+  margin-top: -4px;
+  padding: 2px 7px;
+  border-radius: 4px;
+  background: var(--panel);
+  border: 1px solid var(--line);
+  color: var(--text);
+  font-size: 12px;
+  white-space: nowrap;
+}
+
+#weather {
+  top: 12px;
+  right: 12px;
+  width: 330px;
+  max-width: calc(100vw - 24px);
+  max-height: calc(100vh - 80px);
+  overflow-y: auto;
+}
+
+#weather button {
+  background: transparent;
+  border: 1px solid var(--line);
+  color: var(--text);
+  border-radius: 5px;
+  padding: 3px 6px;
+  cursor: pointer;
+  font: inherit;
+}
+
+#weather button.on {
+  border-color: var(--accent);
+  color: var(--accent);
+}
+
+#weather .modes {
+  display: flex;
+  gap: 4px;
+  flex-wrap: wrap;
+  margin-bottom: 6px;
+}
+
+#weather .paces {
+  display: inline-flex;
+  gap: 4px;
+}
+
+#weather .paces[hidden] {
+  display: none;
+}
+
+#weather .note {
+  color: var(--muted);
+  font-size: 11px;
+}
+
+#weather .seasons {
+  display: grid;
+  grid-template-columns: repeat(4, 1fr);
+  gap: 4px;
+}
+
+#weather .seasons small {
+  display: block;
+  color: var(--muted);
+  font-size: 10px;
+}
+
+#weather .clock {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  margin: 8px 0 2px;
+}
+
+#weather .clock b {
+  font-size: 18px;
+  font-variant-numeric: tabular-nums;
+}
+
+#weather .clock small,
+#weather .muted,
+#weather .source {
+  color: var(--muted);
+}
+
+#weather input[type='range'] {
+  width: 100%;
+  accent-color: var(--accent);
+}
+
+#weather .speeds {
+  display: flex;
+  gap: 4px;
+  flex-wrap: wrap;
+  margin-bottom: 8px;
+}
+
+#weather dl {
+  display: grid;
+  grid-template-columns: auto 1fr;
+  gap: 1px 10px;
+  margin: 0;
+  border-top: 1px solid var(--line);
+  padding-top: 8px;
+}
+
+#weather dt {
+  color: var(--muted);
+}
+
+#weather dd {
+  margin: 0;
+  font-variant-numeric: tabular-nums;
+}
+
+#weather .arrow {
+  display: inline-block;
+  font-weight: 700;
+  color: var(--accent);
+}
+
+#weather .source {
+  border-top: 1px solid var(--line);
+  margin-top: 8px;
+  padding-top: 6px;
+  font-size: 10.5px;
+}
+
+#editor {
+  /* Top centre: the view's top is mostly sky, the ground being painted is below. */
+  left: 50%;
+  top: 12px;
+  transform: translateX(-50%);
+  width: 420px;
+  max-width: calc(100vw - 24px);
+}
+
+#editor .head {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  margin-bottom: 6px;
+}
+
+#editor button {
+  background: transparent;
+  border: 1px solid var(--line);
+  color: var(--text);
+  border-radius: 5px;
+  padding: 3px 7px;
+  cursor: pointer;
+  font: inherit;
+}
+
+#editor button:disabled {
+  opacity: 0.4;
+  cursor: default;
+}
+
+#editor button.on {
+  border-color: var(--accent);
+  color: var(--accent);
+}
+
+#editor .tools {
+  display: grid;
+  grid-template-columns: repeat(5, 1fr);
+  gap: 4px;
+}
+
+#editor .tools small {
+  display: block;
+  color: var(--muted);
+  font-size: 10px;
+}
+
+#editor .hint,
+#editor .status,
+#editor .keys {
+  color: var(--muted);
+  margin: 6px 0;
+}
+
+#editor .row {
+  display: grid;
+  grid-template-columns: 64px 1fr 56px;
+  align-items: center;
+  gap: 8px;
+  margin: 4px 0;
+}
+
+#editor .row[hidden] {
+  display: none;
+}
+
+#editor .row input[type='range'] {
+  width: 100%;
+  accent-color: var(--accent);
+}
+
+#editor .row input[type='number'] {
+  background: rgba(255, 255, 255, 0.06);
+  border: 1px solid var(--line);
+  color: var(--text);
+  border-radius: 4px;
+  padding: 2px 6px;
+  font: inherit;
+}
+
+#editor .row b {
+  text-align: right;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+}
+
+#editor .actions {
+  display: flex;
+  gap: 4px;
+  flex-wrap: wrap;
+}
+
+#editor kbd {
+  color: var(--text);
+  font: inherit;
+  font-weight: 600;
+}
+
+#keys {
+  left: 50%;
+  top: 50%;
+  transform: translate(-50%, -50%);
+  z-index: 10;
+  width: 300px;
+  max-width: calc(100vw - 24px);
+  max-height: calc(100vh - 24px);
+  overflow-y: auto;
+  background: var(--panel-solid, rgba(24, 26, 30, 0.96));
+}
+
+#keys .head {
+  display: flex;
+  justify-content: space-between;
+  margin-bottom: 6px;
+}
+
+#keys dl {
+  display: grid;
+  grid-template-columns: auto 1fr;
+  gap: 3px 10px;
+  margin: 0 0 8px;
+  align-items: center;
+}
+
+#keys dt {
+  color: var(--muted);
+}
+
+#keys dd {
+  margin: 0;
+}
+
+#keys .sub {
+  color: var(--muted);
+  font-size: 11px;
+  margin-bottom: 6px;
+}
+
+#keys button,
+#help button {
+  background: transparent;
+  border: 1px solid var(--line);
+  color: var(--text);
+  border-radius: 5px;
+  padding: 1px 7px;
+  cursor: pointer;
+  font: inherit;
+}
+
+#keys button.on {
+  border-color: var(--accent);
+  color: var(--accent);
+}
+
+#help {
+  right: 12px;
+  bottom: 12px;
+  color: var(--muted);
+  max-width: calc(50vw - 18px);
+}
+
+#help kbd {
+  color: var(--text);
+  font: inherit;
+  font-weight: 600;
+}
+
+#credits {
+  left: 12px;
+  bottom: 12px;
+  color: var(--muted);
+  font-size: 11px;
+  padding: 4px 8px;
+  max-width: calc(50vw - 18px);
+}
+
+@media (max-width: 640px) {
+  #help {
+    display: none;
+  }
+  #hud {
+    width: auto;
+    right: 12px;
+    max-height: 45vh;
+  }
+  #weather {
+    top: auto;
+    bottom: 12px;
+    left: 12px;
+    width: auto;
+    max-height: 40vh;
+  }
+}
+
+#dash {
+  left: 50%;
+  bottom: 56px;
+  transform: translateX(-50%);
+  width: 220px;
+  text-align: center;
+}
+
+#dash .speed b {
+  font-size: 28px;
+  font-weight: 600;
+}
+
+#dash .gear {
+  display: inline-block;
+  margin-left: 10px;
+  padding: 0 7px;
+  border: 1px solid var(--line);
+  border-radius: 4px;
+  font-weight: 600;
+}
+
+#dash .rpm {
+  height: 5px;
+  margin: 6px 0 4px;
+  background: var(--line);
+  border-radius: 3px;
+  overflow: hidden;
+}
+
+#dash .rpm i {
+  display: block;
+  height: 100%;
+  background: #e8a33c;
+}
+
+#dash .rpm i.red {
+  background: #e8503c;
+}
+
+#dash .sub {
+  color: var(--muted);
+  font-size: 11px;
+}
