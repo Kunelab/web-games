@@ -9,8 +9,7 @@ import type { MapControls } from 'three/addons/controls/MapControls.js';
 
 import type { Hud } from './hud.ts';
 import type { Keymap } from './keys.ts';
-import type { RoadNetwork } from './roads.ts';
-import { RoadKind } from './terrain/roads-format.ts';
+import type { RoadNetwork } from './terrain/road-network.ts';
 import type { Driver } from './vehicle/driver.ts';
 import type { Walker } from './walker.ts';
 
@@ -21,7 +20,8 @@ export interface ModeWorld {
   keymap: Keymap;
   walker: Walker;
   driver: Driver;
-  roads: RoadNetwork;
+  /** The roads built by hand, as they are now. */
+  roads(): RoadNetwork;
   /** Half the area's side: world x, z run from -half to half, the map is the disc of that radius. */
   half: number;
   /** World heights of the ground (walls and decks included) and of the water, at world x, z. */
@@ -90,20 +90,32 @@ export class Modes {
         walker.stop();
       } else {
         const target = this.leaveMap();
-        const tarmac = (x: number, z: number) => {
-          const road = roads.at(x + half, half - z);
-          return road?.kind === RoadKind.Paved && road.offset < 1 && this.w.ground(x, z) > this.w.water(x, z);
-        };
-        // The nearest tarmac within 1.5 km; else the nearest dry ground; never into the sea.
-        const dry = (x: number, z: number) => this.w.ground(x, z) > this.w.water(x, z) + 0.3;
-        const at = this.search(target, 1500, 8, tarmac) ?? this.search(target, 5000, 10, dry) ?? target;
-        driver.place(at.x, at.z, this.heading());
+        // In the nearest lane of a road within 1.5 km, the way it runs; else on the nearest dry ground, never into the sea.
+        const lane = this.nearestLane(roads(), target.x + half, half - target.z);
+        if (lane) driver.place(lane.e - half, half - lane.n, Math.atan2(-lane.de, lane.dn));
+        else {
+          const dry = (x: number, z: number) => this.w.ground(x, z) > this.w.water(x, z) + 0.3;
+          const at = this.search(target, 5000, 10, dry) ?? target;
+          driver.place(at.x, at.z, this.heading());
+        }
       }
       driver.enter();
     }
     camera.near = 0.1;
     camera.updateProjectionMatrix();
     this.w.hud.setMode(this.mode);
+  }
+
+  /** The middle of the car lane nearest area (e, n) within 1.5 km, and the way it runs (area metres). */
+  private nearestLane(network: RoadNetwork, e: number, n: number): { e: number; n: number; de: number; dn: number } | null {
+    const at = network.locate(e, n, 1500);
+    if (!at) return null;
+    const lanes = network.lanes(at.road).filter((l) => l.kind === 'car');
+    const lane = lanes.reduce<(typeof lanes)[number] | null>((best, l) => (!best || Math.abs(l.at - at.offset) < Math.abs(best.at - at.offset) ? l : best), null);
+    if (!lane) return null;
+    // From the road's middle there, out to the lane's.
+    const f = network.frame(at.road, at.at);
+    return { e: f.e - f.dir.n * lane.at, n: f.n + f.dir.e * lane.at, de: f.dir.e * lane.dir, dn: f.dir.n * lane.dir };
   }
 
   /** Keeps the map view and hands the camera over; returns its pivot. */

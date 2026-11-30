@@ -39,7 +39,10 @@ import { gunzipSync } from 'node:zlib';
 import type { EditsFile, Stroke } from '../../src/terrain/edits.ts';
 import { decodePack } from '../../src/terrain/format.ts';
 import { applyBaked, BAKED_FORMAT, BakedEdits } from './bake.ts';
-import { moveStrokes, readStrokes, replayStrokes, writeStrokes } from './strokes.ts';
+import { moveAll, readStrokes, replayStrokes, replaySurface, writeStrokes } from './strokes.ts';
+import { gradeRoad, type RoadSpec } from '../../src/terrain/road-design.ts';
+import { encodeSurface } from '../../src/terrain/surface-format.ts';
+import { applyWallEdits, drawnPoints, type WallEdit } from '../../src/terrain/wall-edits.ts';
 import {
   AREA,
   BAKED_EDITS_FILE,
@@ -61,18 +64,17 @@ import {
   TILE,
   WALLS_FILE,
   ROADS_FILE,
+  SURFACE_FILE,
   WORKING_EDITS_FILE
 } from './config.ts';
 import { bodyKind, type BodyKind, distanceTo, rasterize, type WaterFeature } from './hydro.ts';
 import { type Feature, lines, removeSpikes, removeStructures, smoothRoads } from './curate.ts';
-import { clearOfGround, deckWalls, findWalls, joinWalls, keepWalls, levelTops, shapeWalls, wallBlocks, wallBottoms, wallsFile } from './walls.ts';
+import { type BuildPoint, type BuildWall, clearOfGround, deckWalls, findWalls, joinWalls, keepWalls, levelTops, shapeWalls, wallBlocks, wallBottoms, wallsFile } from './walls.ts';
 import { encodeWalls } from '../../src/terrain/walls-format.ts';
-import { encodeRoads } from '../../src/terrain/roads-format.ts';
-import { roadsForViewer } from './roads.ts';
 import { fromLambert93 } from '../../src/terrain/lambert93.ts';
 import { readTiff } from './tiff.ts';
 import { shapeBed } from './stages/bed.ts';
-import { smoothRamp } from './grid.ts';
+import { bilinear, smoothRamp } from './grid.ts';
 import { spillFlood } from './stages/spill.ts';
 import { fitBase } from './stages/base.ts';
 import {
@@ -304,9 +306,15 @@ const baked = existsSync(BAKED_EDITS_FILE)
   : new BakedEdits(AREA.name, { x: AREA.x0, y: AREA.y0 });
 if (baked.moved) log(`edits: the baked tiles moved by ${baked.moved.dx}, ${baked.moved.dy} tiles onto this area's corner`);
 const strokesRead = existsSync(STROKES_FILE) ? readStrokes(await readFile(STROKES_FILE)) : null;
-const strokes: Stroke[] = strokesRead ? moveStrokes(strokesRead.strokes, strokesRead.origin.x - AREA.x0, strokesRead.origin.y - AREA.y0) : [];
+const stored = strokesRead ? moveAll(strokesRead, strokesRead.origin.x - AREA.x0, strokesRead.origin.y - AREA.y0) : { strokes: [], walls: [], roads: [] };
+const strokes: Stroke[] = stored.strokes;
 const strokesMoved = strokesRead !== null && (strokesRead.origin.x !== AREA.x0 || strokesRead.origin.y !== AREA.y0);
 let newStrokes: Stroke[] = [];
+/** The fixes to the quays: stored, then the viewer's since. */
+let newWallEdits: WallEdit[] = [];
+/** Every road on the map: the viewer's latest list where it saved one, else the stored one. */
+let roads: RoadSpec[] = stored.roads;
+let roadsChanged = false;
 let workingFile: EditsFile | null = null;
 let painted: TerrainSampler | null = null;
 if (existsSync(WORKING_EDITS_FILE)) {
@@ -318,8 +326,14 @@ if (existsSync(WORKING_EDITS_FILE)) {
   if (!workingFile.strokes) throw new Error(`${WORKING_EDITS_FILE} holds tiles without their strokes (a save from before strokes): save it again from the viewer`);
   // Painted on the pack on disk, placed from its corner.
   const { origin } = painted.data.header;
-  newStrokes = moveStrokes(workingFile.strokes, origin.x - AREA.x0, origin.y - AREA.y0);
-  log(`edits: ${newStrokes.length} new strokes from the viewer`);
+  const moved = moveAll({ strokes: workingFile.strokes, walls: workingFile.walls ?? [], roads: workingFile.roads ?? [] }, origin.x - AREA.x0, origin.y - AREA.y0);
+  newStrokes = moved.strokes;
+  newWallEdits = moved.walls;
+  if (workingFile.roads) {
+    roadsChanged = JSON.stringify(moved.roads) !== JSON.stringify(roads);
+    roads = moved.roads;
+  }
+  log(`edits: ${newStrokes.length} new strokes, ${newWallEdits.length} quay fixes and ${roads.length} roads from the viewer`);
 }
 /** Per 2 m cell: 1 where a person shaped the ground (baked edits, strokes, the viewer's latest). */
 const edited2 = new Uint8Array((S / SPILL_STEP) ** 2);
@@ -334,6 +348,9 @@ const edited2 = new Uint8Array((S / SPILL_STEP) ** 2);
     for (let j = 0; j < 33; j++) for (let i = 0; i < 33; i++) if (Math.abs(t.d[j * 33 + i]!) > 0.05 || t.keep[j * 33 + i]! < 0.95) mark(t.tx * 64 + i * 2, t.ty * 64 + j * 2);
   }
   for (const stroke of [...strokes, ...newStrokes]) {
+    // Paint leaves the ground's shape to the build; a road's works are shaped by hand.
+    if (stroke.tool === 'surface') continue;
+    if (stroke.road) gradeRoad(stroke.road, S, (i, j, _target, w) => w > 0.05 && mark(i, j));
     for (let k = 0; k + 3 < stroke.dabs.length; k += 4) {
       const [e, n, r] = [stroke.dabs[k]!, stroke.dabs[k + 1]!, stroke.dabs[k + 2]!];
       for (let b = -r; b <= r; b += SPILL_STEP) for (let a = -r; a <= r; a += SPILL_STEP) if (a * a + b * b < r * r) mark(e + a, n + b);
@@ -537,7 +554,18 @@ const nearBasin = (() => {
   return (e: number, n: number) => dist[Math.min(m - 1, Math.floor(n / G)) * m + Math.min(m - 1, Math.floor(e / G))]! * G <= WALL_BASIN_REACH;
 })();
 const kept = keepWalls(found, (w, p) => w.kind === 'quay' && (nearBasin(p.e, p.n) || p.foot < WALL_BERTH_FOOT));
-const { walls, joined: wallsJoined, extended: wallsExtended } = joinWalls(kept, WALL_GAP);
+const joinedWalls = joinWalls(kept, WALL_GAP);
+const { joined: wallsJoined, extended: wallsExtended } = joinedWalls;
+// The fixes made by hand, in order: walls erased, walls drawn (read on the ground as it is now).
+const wallEdits = [...stored.walls, ...newWallEdits];
+const walls = applyWallEdits<BuildPoint, BuildWall>(
+  joinedWalls.walls,
+  wallEdits,
+  (w, points) => ({ kind: w.kind, points }),
+  (edit) => ({ kind: 'quay' as const, points: drawnPoints(edit, (e, n) => bilinear(H, S, e, n)) }),
+  3
+);
+if (wallEdits.length > 0) log(`walls: ${wallEdits.length} fixes by hand replayed (${wallEdits.filter((w) => w.op === 'draw').length} drawn)`);
 levelTops(H, S, walls, WALL_HALF + WALL_CAP);
 const decks = deckWalls(walls, WALL_GAP, WALL_HALF, WALL_CAP, HAT);
 /** Blocks walls pass through keep every 2 m of the ground, so a wall's step never smears out of it. */
@@ -979,11 +1007,11 @@ await writeFile(PACK_FILE, final);
   log(`walls: ${raised.walls} coping points and ${raised.decks} decks lifted clear of the packed ground`);
 }
 {
-  const roads = roadsForViewer(await readFeatures(BDTOPO_LAYERS.troncon_de_route), AREA.x0, AREA.y0, (e, n) => inDisc(e, n, 20));
-  const bytes = gzipSync(encodeRoads(roads), { level: 9 });
-  await writeFile(ROADS_FILE, bytes);
-  const km = roads.reduce((s, r) => s + r.points.slice(1).reduce((t, p, k) => t + Math.hypot(p[0] - r.points[k]![0], p[1] - r.points[k]![1]), 0), 0) / 1000;
-  log(`roads: ${roads.length} pieces, ${km.toFixed(0)} km, ${(bytes.byteLength / 1e3).toFixed(0)} kB`);
+  // The roads built by hand, and the ground painted by hand, for the viewer.
+  await writeFile(ROADS_FILE, JSON.stringify({ roads }));
+  const surface = replaySurface([...strokes, ...newStrokes], S);
+  await writeFile(SURFACE_FILE, gzipSync(encodeSurface(surface), { level: 9 }));
+  log(`roads: ${roads.length} built by hand; surface: ${surface.length} tiles of 64 m painted by hand`);
 }
 await writeFile(WALLS_FILE, gzipSync(encodeWalls(wallsFile(walls, decks, WALL_HALF, WALL_CAP, (e, n) => inDisc(e, n))), { level: 9 }));
 {
@@ -1015,14 +1043,14 @@ if (baked.tiles.size > 0 && (baked.readFormat < BAKED_FORMAT || baked.moved)) {
   await writeFile(BAKED_EDITS_FILE, bytes);
   log(`edits: ${BAKED_EDITS_FILE} rewritten in the current format (${(bytes.byteLength / 1e6).toFixed(2)} MB)`);
 }
-if (newStrokes.length > 0 || strokesMoved) {
-  const bytes = writeStrokes([...strokes, ...newStrokes], { x: AREA.x0, y: AREA.y0 });
+if (newStrokes.length > 0 || newWallEdits.length > 0 || roadsChanged || strokesMoved) {
+  const bytes = writeStrokes({ origin: { x: AREA.x0, y: AREA.y0 }, strokes: [...strokes, ...newStrokes], walls: wallEdits, roads });
   await mkdir(path.dirname(STROKES_FILE), { recursive: true });
   await writeFile(STROKES_FILE, bytes);
   await mkdir(EDITS_BACKUP_DIR, { recursive: true });
   const backup = path.join(EDITS_BACKUP_DIR, `${AREA.name}-${new Date().toISOString().replace(/[:.]/g, '-')}.json`);
   await rename(WORKING_EDITS_FILE, backup);
-  log(`edits: ${newStrokes.length} strokes added to ${STROKES_FILE} (${(bytes.byteLength / 1e3).toFixed(0)} kB); the viewer's file moved to ${backup}`);
+  log(`edits: ${newStrokes.length} strokes and ${newWallEdits.length} quay fixes added to ${STROKES_FILE} (${(bytes.byteLength / 1e3).toFixed(0)} kB); the viewer's file moved to ${backup}`);
 }
 
 const peaks = Array.from(blockPeak).sort((a, b) => a - b);

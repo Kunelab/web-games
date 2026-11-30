@@ -8,9 +8,9 @@
 import * as THREE from 'three';
 
 import { envGLSL, type EnvUniforms } from '../sky/env.ts';
-import { roadGLSL, type RoadUniforms } from '../roads.ts';
 import { sunShadowGLSL, type SunShadowUniforms } from '../sun-shadow.ts';
 import type { TerrainGPU } from './gpu.ts';
+import { surfaceGLSL } from './surface.ts';
 
 export interface Look {
   uSunDirection: THREE.IUniform<THREE.Vector3>;
@@ -73,8 +73,7 @@ export function createTerrainMaterial(
   look: Look,
   debug: TerrainDebug,
   shadow: SunShadowUniforms,
-  env: EnvUniforms,
-  roads: RoadUniforms
+  env: EnvUniforms
 ): THREE.ShaderMaterial {
   return new THREE.ShaderMaterial({
     fog: true,
@@ -85,7 +84,6 @@ export function createTerrainMaterial(
       ...debug,
       ...shadow,
       ...env,
-      ...roads,
       uGrid: { value: 32 }
     },
     vertexShader: /* glsl */ `
@@ -141,7 +139,7 @@ export function createTerrainMaterial(
       ${lookGLSL}
       ${sunShadowGLSL}
       ${envGLSL}
-      ${roadGLSL}
+      ${surfaceGLSL}
       uniform sampler2D tOrtho;
       uniform float uOrthoOn;
       uniform float uLodTint;
@@ -178,18 +176,14 @@ export function createTerrainMaterial(
         if (length(vArea - vec2(uHalf)) > uHalf) discard;
         vec3 n = normalize(vNormalW);
         float slope = 1.0 - n.y;
+        // Painted by hand: the nearest metre's surface, looked up a little off the pixel so its
+        // edge frays like ground rather than stepping along the metre grid.
+        int painted = paintedSurface(vArea + 0.6 * vec2(gradientNoise(vArea * 0.7, 21u), gradientNoise(vArea * 0.7, 22u)));
         vec3 albedo = uOrthoOn > 0.5
           ? texture(tOrtho, vArea / AREA_SIZE).rgb
-          : classColor(groundClass(vArea), vHeight, slope, vArea);
-        // Roads: tarmac, gravel or earth, and the white lines.
-        if (uOrthoOn < 0.5) {
-          vec4 road = roadAt(vArea);
-          vec3 tarmac = vec3(0.085, 0.085, 0.09) * (0.92 + 0.16 * gradientNoise(vArea / 2.7, 11u));
-          vec3 earth = mix(vec3(0.11, 0.085, 0.058), vec3(0.19, 0.17, 0.14), road.a / max(road.g, 0.001));
-          albedo = mix(albedo, earth, road.g);
-          albedo = mix(albedo, tarmac, road.r);
-          albedo = mix(albedo, vec3(0.5, 0.5, 0.46), road.b);
-        }
+          : painted > 1
+            ? surfaceColor(painted, vArea, slope)
+            : classColor(groundClass(vArea), vHeight, slope, vArea);
 
         // Wet just above the waterline, as the tide leaves it, where the sea gets in at all.
         float still = bodyAt(vArea);

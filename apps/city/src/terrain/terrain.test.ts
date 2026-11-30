@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
 
 import { TerrainEdits } from './edits.ts';
+import { designRoad } from './road-design.ts';
 import { decodePack, encodePack, NO_SPILL, type PackInput, roughByte, roughMetres, type TerrainHeader } from './format.ts';
 import { bsplineWeights, TerrainSampler } from './height.ts';
 import { fromLambert93, toLambert93 } from './lambert93.ts';
@@ -214,5 +215,69 @@ describe('edits', () => {
     const again = area();
     again.edits.load(JSON.parse(JSON.stringify(edits.toFile())));
     assert.ok(Math.abs(again.sampler.height(10, 120) - after) < 0.01);
+  });
+
+  it('paints a surface over the one the build laid, undoes it, and keeps it in its file', () => {
+    const { sampler, edits } = area();
+    edits.loadBuiltSurface([{ tx: 0, ty: 0, codes: new Uint8Array(64 * 64).fill(4) }]);
+    assert.equal(sampler.surface(10, 10), 4);
+    edits.beginStroke('surface', undefined, 8);
+    edits.dab(10, 10, 3, 1);
+    edits.brush(10, 10, 3, (tile, k) => (tile.surface[k] = 8));
+    edits.endStroke();
+    assert.equal(sampler.surface(10, 10), 8);
+    assert.equal(sampler.surface(20, 10), 4, 'the paint of the build around it');
+    assert.equal(sampler.height(10, 10), sampler.height(10, 10, { noise: true, patches: true, edits: false }), 'paint is not relief');
+    const file = JSON.parse(JSON.stringify(edits.toFile()));
+    assert.equal(file.strokes[0].tool, 'surface');
+    edits.undo();
+    assert.equal(sampler.surface(10, 10), 4);
+    edits.redo();
+    const again = area();
+    again.edits.load(file);
+    assert.equal(again.sampler.surface(10, 10), 8);
+  });
+
+  it('lays a road and grades the ground under it, as one step to undo', () => {
+    const { sampler, edits } = area();
+    const before = sampler.height(64, 64);
+    const road = designRoad({ id: 'a', profile: 'rue', barriers: false, median: 'none', bike: false, stunt: false, maxSlope: 8, corners: [20, 64, 108, 64], joins: {} }, (e, n) => sampler.height(e, n));
+    edits.addRoad(road);
+    assert.equal(edits.roads.length, 1);
+    assert.equal(edits.strokes.at(-1)?.tool, 'road');
+    const deck = road.centre[Math.floor(road.centre.length / 10) * 5 + 2]!;
+    assert.ok(Math.abs(sampler.height(64, 64) - (deck - 0.3)) < 0.01, 'the ground just under the deck');
+    edits.updateRoad({ ...road, lights: [40] });
+    assert.deepEqual(edits.roads[0]!.lights, [40]);
+    edits.undo();
+    assert.deepEqual(edits.roads[0]!.lights, []);
+    edits.undo();
+    assert.equal(edits.roads.length, 0);
+    assert.equal(sampler.height(64, 64), before);
+    edits.redo();
+    edits.removeRoads(['a']);
+    assert.equal(edits.roads.length, 0);
+    assert.ok(Math.abs(sampler.height(64, 64) - before) > 1e-3 || Math.abs(deck - 0.3 - before) < 1e-3, 'its ground stays graded');
+  });
+
+  it('keeps quay fixes in order, an erase dragged as one step, and in its file', () => {
+    const { edits } = area();
+    edits.wallEdit({ op: 'draw', points: [0, 0, 10, 0], high: 1 });
+    edits.wallEdit({ op: 'erase', dabs: [] });
+    edits.eraseDab(5, 0, 2);
+    edits.eraseDab(7, 0, 2);
+    edits.endWallEdit();
+    assert.deepEqual(edits.walls.map((w) => w.op), ['draw', 'erase']);
+    assert.deepEqual(edits.walls[1], { op: 'erase', dabs: [5, 0, 2, 7, 0, 2] });
+    edits.undo();
+    assert.deepEqual(edits.walls.map((w) => w.op), ['draw']);
+    // An erase that never touched leaves nothing to undo.
+    edits.wallEdit({ op: 'erase', dabs: [] });
+    edits.endWallEdit();
+    assert.equal(edits.walls.length, 1);
+    edits.undo();
+    assert.equal(edits.walls.length, 0);
+    edits.redo();
+    assert.deepEqual(JSON.parse(JSON.stringify(edits.toFile())).walls, [{ op: 'draw', points: [0, 0, 10, 0], high: 1 }]);
   });
 });

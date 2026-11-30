@@ -5,9 +5,10 @@ import { MapControls } from 'three/addons/controls/MapControls.js';
 import { CSS2DRenderer } from 'three/addons/renderers/CSS2DRenderer.js';
 
 import { TerrainEditor } from './editor.ts';
-import { AREA, EDITS_SAVE_URL, loadEdits, loadRoads, loadTerrain, loadWalls, loadWeather, ORTHO_URL } from './load.ts';
+import { AREA, EDITS_SAVE_URL, loadEdits, loadRoads, loadSurface, loadTerrain, loadWalls, loadWeather, ORTHO_URL } from './load.ts';
 import { Hud, type HudState } from './hud.ts';
 import { Keymap } from './keys.ts';
+import { Minimap } from './minimap.ts';
 import { Walker } from './walker.ts';
 import { type Ground, ScaleModels } from './scale.ts';
 import { Atmosphere } from './sky/atmosphere.ts';
@@ -17,11 +18,16 @@ import { Calendar, type CalendarState } from './sky/calendar.ts';
 import { blendSky, classifyClouds } from './sky/cloud-types.ts';
 import { COVER_HOURS } from './sky/clouds.ts';
 import { SHADOW_LAYER, SunShadow } from './sun-shadow.ts';
-import { RoadMask, RoadNetwork } from './roads.ts';
+import { Roads } from './roads.ts';
+import { surfaceType } from './terrain/surface.ts';
+import { QuaysTool } from './tools/quays.ts';
+import { RoadsTool } from './tools/roads.ts';
+import { SculptTool } from './tools/sculpt.ts';
+import { SurfaceTool } from './tools/surface.ts';
 import { Modes } from './modes.ts';
 import { Driver } from './vehicle/driver.ts';
 import { surfaceAt } from './vehicle/surfaces.ts';
-import { createWalls } from './walls.ts';
+import { Walls } from './walls.ts';
 import { WeatherPanel } from './weather-panel.ts';
 import { AreaEdges } from './terrain/edges.ts';
 import { GroundClass, NO_BODY, type TerrainData } from './terrain/format.ts';
@@ -112,15 +118,18 @@ function stillWaterGeometry(data: TerrainData): THREE.BufferGeometry {
 }
 
 async function main(): Promise<void> {
-  const downloads = Promise.all([loadTerrain(), loadWeather(), loadEdits(), loadWalls(), loadRoads()]);
+  const downloads = Promise.all([loadTerrain(), loadWeather(), loadEdits(), loadWalls(), loadRoads(), loadSurface()]);
   // The clouds' fields, made once from fixed seeds (the same bytes for the GPU and the CPU), while the files come in.
   await new Promise((r) => setTimeout(r, 0));
   const cloudField = weatherTexture();
   const cloudDetail = detailTexture();
-  const [{ data, bytes }, weather, editsFile, wallsFile, roadList] = await downloads;
+  const [{ data, bytes }, weather, editsFile, wallsFile, builtRoads, builtSurface] = await downloads;
   const sampler = new TerrainSampler(data);
   const edits = new TerrainEdits(sampler, AREA);
   edits.pack = data.header.stats.buildId;
+  // What the last build laid, then whatever was saved since on top.
+  edits.loadBuiltSurface(builtSurface);
+  edits.roads = edits.builtRoads = builtRoads;
   if (editsFile) edits.load(editsFile);
   sampler.edits = edits;
   const size = data.header.size;
@@ -157,9 +166,7 @@ async function main(): Promise<void> {
   const debug = createTerrainDebug();
   const shadow = new SunShadow(look.uSunDirection.value);
   const env = createEnvUniforms(cloudField, cloudDetail);
-  const roads = new RoadNetwork(roadList);
-  const roadMask = new RoadMask(roads);
-  const terrainMaterial = createTerrainMaterial(gpu, look, debug, shadow.uniforms, env, roadMask.uniforms);
+  const terrainMaterial = createTerrainMaterial(gpu, look, debug, shadow.uniforms, env);
   syncEdits(gpu, edits);
   const lod = new TerrainLod(data, terrainMaterial);
   scene.add(lod.mesh);
@@ -172,8 +179,16 @@ async function main(): Promise<void> {
   stillWater.frustumCulled = false;
   stillWater.renderOrder = 1;
   scene.add(stillWater);
-  const { group: walls, ground: wallGround } = createWalls(wallsFile, half, look, shadow.uniforms);
+  /** The terrain alone (hand edits in), true scale: what walls and roads are laid on. */
+  const terrain = (e: number, n: number) => sampler.height(e, n);
+  const wallLayer = new Walls(wallsFile, half, look, shadow.uniforms);
+  wallLayer.setEdits(edits.walls, terrain);
+  const walls = wallLayer.group;
+  const wallGround = wallLayer.ground;
   scene.add(walls);
+  const roadLayer = new Roads(half, shadow.uniforms);
+  roadLayer.set(edits.roads);
+  scene.add(roadLayer.group);
 
   // three's lights, for ordinary meshes: the atmosphere sets them to match the shaders' own light.
   const sunLight = new THREE.DirectionalLight();
@@ -188,7 +203,7 @@ async function main(): Promise<void> {
 
   const world = (e: number, n: number, y: number) => new THREE.Vector3(e - half, y, half - n);
   /** Ground height in world units (relief applied) at area coordinates, and under a world x, z. */
-  const groundAt: Ground = (e, n) => Math.max(sampler.height(e, n, layers), wallGround.at(e, n)) * look.uRelief.value;
+  const groundAt: Ground = (e, n) => Math.max(sampler.height(e, n, layers), wallGround.at(e, n), roadLayer.ground.at(e, n)) * look.uRelief.value;
   const groundAtWorld = (x: number, z: number) => groundAt(x + half, half - z);
 
   const scale = new ScaleModels(half, renderer.capabilities.getMaxAnisotropy(), data.header.origin);
@@ -247,8 +262,10 @@ async function main(): Promise<void> {
     scale.group.visible = state.scale;
     atmosphere.cloudsOn = state.clouds;
     edges.group.visible = state.edges;
-    roadMask.uniforms.uRoadsOn.value = state.roads ? 1 : 0;
+    roadLayer.show(state.roads);
+    wallLayer.show(state.walls);
     walls.scale.y = state.relief;
+    roadLayer.group.scale.y = state.relief;
     look.uWaterLevel.value = state.tide;
     look.uRelief.value = state.relief;
     if (key === 'noise' || key === 'patches' || key === 'relief' || key === 'edits') {
@@ -265,12 +282,21 @@ async function main(): Promise<void> {
   const keymap = new Keymap();
   let toggleWalk = () => {};
   let toggleDrive = () => {};
+  const minimap = new Minimap(data, half);
   const hud = new Hud(
     data.header,
     bytes,
     apply,
-    { reset: resetView, scale: goToScale, edit: () => editor?.toggle(), walk: () => toggleWalk(), drive: () => toggleDrive() },
-    keymap
+    {
+      reset: resetView,
+      scale: goToScale,
+      walk: () => toggleWalk(),
+      drive: () => toggleDrive(),
+      tool: (id) => (id ? editor?.open(id) : editor?.toggle(false)),
+      activeTool: () => editor?.current ?? null
+    },
+    keymap,
+    minimap.root
   );
   apply(hud.state, 'scale');
 
@@ -293,7 +319,7 @@ async function main(): Promise<void> {
     },
     seek: (h) => (sim.hours = h),
     speed: (v) => (sim.speed = v)
-  });
+  }, hud.slots);
   /** How wet the ground is: the last six hours' rain, the latest counting most. */
   const wetnessAt = (hours: number) => {
     let sum = 0;
@@ -314,13 +340,17 @@ async function main(): Promise<void> {
       setPanning: (on) => (controls.mouseButtons.LEFT = on ? THREE.MOUSE.PAN : null),
       changed: () => {
         edges.setLayers(layers, look.uRelief.value);
+        wallLayer.setEdits(edits.walls, terrain);
+        roadLayer.set(edits.roads);
         placeScale();
+        hud.menu.refresh();
       },
       brush: debug.uBrush.value
     },
     renderer.domElement,
     EDITS_SAVE_URL,
-    keymap
+    keymap,
+    (host) => [new SculptTool(host), new SurfaceTool(host), new QuaysTool(host, wallLayer, terrain), new RoadsTool(host, roadLayer, terrain)]
   );
   const lastKey = new THREE.Vector3();
   const shadowBox = new THREE.Box3();
@@ -378,7 +408,11 @@ async function main(): Promise<void> {
           {
             terrain: (e, n) => sampler.height(e, n, layers),
             wall: (e, n) => wallGround.at(e, n),
-            road: (e, n) => roads.at(e, n),
+            road: (e, n) => {
+              const height = roadLayer.ground.at(e, n);
+              return { height, band: roadLayer.ground.found };
+            },
+            painted: (e, n) => sampler.surface(e, n, layers),
             groundClass: (e, n) => sampler.groundClass(e, n),
             water: (e, n) => sampler.waterLevel(e, n, look.uWaterLevel.value),
             wetness: () => wetness
@@ -401,7 +435,7 @@ async function main(): Promise<void> {
     const p = driver.car.position;
     return { x: p.x, z: p.z, hx: c * 0.9 + s * 2.2, hz: s * 0.9 + c * 2.2 };
   };
-  if (import.meta.env.DEV) Object.assign((window as unknown as { city: object }).city, { driver, roads });
+  if (import.meta.env.DEV) Object.assign((window as unknown as { city: object }).city, { driver, roads: roadLayer, walls: wallLayer, edits, editor });
   if (import.meta.env.DEV) Object.assign((window as unknown as { city: object }).city, { walker });
   const modes = new Modes({
     camera,
@@ -410,7 +444,7 @@ async function main(): Promise<void> {
     keymap,
     walker,
     driver,
-    roads,
+    roads: () => roadLayer.network,
     half,
     ground: groundAtWorld,
     water: waterAtWorld,
@@ -539,18 +573,24 @@ async function main(): Promise<void> {
     panelTime += dt;
     if (panelTime > 0.25) {
       panelTime = 0;
-      panel.show({ moment, hours: sim.hours, sun: atmosphere.sun, moon: atmosphere.moon, key: atmosphere.key, clouds: atmosphere.clouds });
+      panel.show({ moment, hours: sim.hours, sun: atmosphere.sun, moon: atmosphere.moon, key: atmosphere.key, clouds: atmosphere.clouds }, hud.shown.values.weather);
     }
 
     const night = 1 - Math.min(Math.max((atmosphere.sun.altitude + 4) / 10, 0), 1);
     if (driver.placed) driver.update(dt, night);
     if (driver.active) hud.setDashboard(driver.dashboard());
     if (walker.active) walker.update(dt);
-    else if (!driver.active) {
+    if (walker.active) minimap.update(dt, walker.feet.x, walker.feet.z, walker.yaw, roadLayer.roads, wallLayer.data);
+    else if (driver.active) minimap.update(dt, driver.car.position.x, driver.car.position.z, driver.yaw, roadLayer.roads, wallLayer.data);
+    if (!walker.active && !driver.active) {
       moveWithKeys(dt);
       controls.update(dt);
     }
     editor.update(dt);
+    // Undo and redo change the walls and the roads too: laid again when they do (a no-op otherwise).
+    wallLayer.setEdits(edits.walls, terrain);
+    roadLayer.set(edits.roads);
+    roadLayer.update(clock.getElapsed());
     syncEdits(gpu, edits);
     lod.editLow = edits.low;
     lod.editHigh = edits.high;
@@ -579,12 +619,11 @@ async function main(): Promise<void> {
     camera.updateMatrixWorld();
 
     lod.update(camera, camera.position.y - groundAtCamera, look.uRelief.value);
-    roadMask.update(renderer, camera.position.x + half, half - camera.position.z);
     renderer.render(scene, camera);
     scale.update(camera);
     labels.render(scene, camera);
 
-    if (pointerMoved && pointerInside) {
+    if (pointerMoved && pointerInside && hud.pointing) {
       pointerMoved = false;
       const hit = pick();
       if (hit) {
@@ -604,7 +643,7 @@ async function main(): Promise<void> {
           lon,
           lat,
           height,
-          ground: GROUND_NAMES[sampler.groundClass(e, n)] ?? '?',
+          ground: surfaceType(sampler.surface(e, n, layers))?.label.toLowerCase() ?? GROUND_NAMES[sampler.groundClass(e, n)] ?? '?',
           patched,
           water: surface > height ? { depth: surface - height, level: surface, still } : null
         });
@@ -619,7 +658,7 @@ async function main(): Promise<void> {
       fps = frames / fpsTime;
       frames = 0;
       fpsTime = 0;
-      hud.setFrame({
+      if (hud.showingStats) hud.setFrame({
         fps,
         nodes: lod.nodes,
         triangles: lod.triangles,

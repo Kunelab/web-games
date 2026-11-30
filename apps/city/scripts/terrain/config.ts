@@ -54,8 +54,10 @@ export const BDTOPO_LAYERS = {
 } as const;
 /** The quay and retaining walls the build finds, for the viewer to draw. */
 export const WALLS_FILE = path.join(appDir, 'public/terrain', `${AREA.name}-walls.bin`);
-/** The roads at ground level, for the viewer to paint and the car to drive on. */
-export const ROADS_FILE = path.join(appDir, 'public/terrain', `${AREA.name}-roads.bin`);
+/** The roads built by hand, for the viewer to draw and the car to drive on. */
+export const ROADS_FILE = path.join(appDir, 'public/terrain', `${AREA.name}-roads.json`);
+/** The ground painted by hand, as the build replayed it, for the viewer. */
+export const SURFACE_FILE = path.join(appDir, 'public/terrain', `${AREA.name}-surface.bin`);
 /** What the build checked and changed on its own, for a person to look over. */
 export const QA_FILE = path.join(RAW_DIR, '..', `${AREA.name}-qa.json`);
 /** The hand edits baked so far: a build input, kept in git (bake.ts). */

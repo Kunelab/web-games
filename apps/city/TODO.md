@@ -129,9 +129,14 @@ runtime combiner in three.js first.
       footprints (`batiment`, already downloaded) as the ground floor, then towers,
       megastructures and walkways over them. Generated from seeds like everything else, with
       LOD and instancing, colliders for the walker and the car, and some interiors later.
-- [ ] Road network as a graph: lanes, one-way streets (`sens_de_circulation`), junctions, speeds.
-      Needed for traffic, navigation and NPC trips. Also pavements, crossings, street furniture
-      and street lights.
+- [ ] Road network as a graph. Started: roads are built by hand in the viewer (Tools → Build
+      roads, `src/terrain/road-design.ts`) as French profiles with lanes, directions, speed
+      limits, bike lanes, pavements, crossings and traffic lights, joined end to side, and
+      `src/terrain/road-network.ts` answers which lane is where, the light ahead and the
+      junctions. Still to do: junction geometry (the decks overlap where roads meet),
+      roundabouts, turn lanes and their connections lane to lane, bridges, street furniture and
+      street lights. IGN's roads (`troncon_de_route`) are no longer drawn; they could seed a
+      first network to edit.
 - [ ] Bridges and tunnels: the Saint-Nazaire bridge deck and its approaches. The build leaves
       out IGN's bridge sections, so the car cannot cross the estuary.
 - [ ] Port and industry: moving ships, cranes, the Chantiers de l'Atlantique shipyard, the
@@ -160,8 +165,8 @@ runtime combiner in three.js first.
 ### Vehicles
 - [ ] Vehicle generator (section 1): base bodies plus kits plus a shared paint material; cars,
       vans, trucks, motorbikes, buses, metro.
-- [ ] Traffic: AI drivers on the road graph, traffic lights, parking, buses on routes; the same
-      simulation levels as the NPCs.
+- [ ] Traffic: AI drivers on the road graph, parking, buses on routes; the same simulation levels
+      as the NPCs. The lights already cycle (`signalState`), crossing roads in turn.
 - [ ] The car that exists (`src/vehicle/`): collide with buildings and other vehicles, damage, get
       into any parked vehicle, motorbikes (two-wheeler physics), a manual gearbox option, a gear
       and engine sound per vehicle.

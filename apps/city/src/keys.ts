@@ -21,7 +21,7 @@ export const ACTIONS: { action: Action; label: string }[] = [
   { action: 'walk', label: 'Walk / map view' },
   { action: 'drive', label: 'Car: drive / get out' },
   { action: 'view', label: 'First / third person' },
-  { action: 'edit', label: 'Edit terrain' }
+  { action: 'edit', label: 'Tools (edit the map)' }
 ];
 
 const DEFAULTS: Record<Action, string[]> = {

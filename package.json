@@ -17,7 +17,8 @@
     "lint": "pnpm -r lint",
     "test": "pnpm -r test",
     "smoke": "pnpm --filter back smoke",
-    "format": "prettier --write \"**/*.{ts,tsx,js,json,md,css,yaml}\""
+    "format": "prettier --write \"**/*.{ts,tsx,js,json,md,css,yaml}\"",
+    "city:setup": "node apps/city/scripts/setup.mjs"
   },
   "devDependencies": {
     "prettier": "^3.9.6",

@@ -129,6 +129,11 @@ export class TerrainSampler {
     return this.data.cls[this.cellIndex(e, n)]!;
   }
 
+  /** The surface painted here by hand (surface.ts), 0 where none. */
+  surface(e: number, n: number, layers: HeightLayers = ALL): number {
+    return this.edits && layers.edits !== false ? this.edits.surfaceAt(e, n) : 0;
+  }
+
   /** The sea level that reaches this cell's low ground (format.ts); NO_SPILL where any does. */
   spill(e: number, n: number): number {
     return this.data.spill[this.cellIndex(e, n)]!;

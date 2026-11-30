@@ -5,11 +5,19 @@
  * pipeline becomes. A flatten keeps its level; a raise or a dig moves whatever ground is there.
  *
  * The brush is the viewer's (src/terrain/edits.ts): weight (1 − (d/r)²)² inside radius r, over
- * the 1 m samples.
+ * the 1 m samples. A road's stroke grades the ground under it as the viewer did
+ * (src/terrain/road-design.ts, gradeRoad); a surface stroke paints what the ground is made of,
+ * replayed apart (replaySurface) into a file for the viewer.
+ *
+ * The same file keeps the fixes to the quays (src/terrain/wall-edits.ts), replayed on the walls
+ * the build finds, and every road on the map.
  */
 import { gunzipSync, gzipSync } from 'node:zlib';
 
-import type { Stroke } from '../../src/terrain/edits.ts';
+import { EDIT_TILE, type Stroke } from '../../src/terrain/edits.ts';
+import { gradeRoad, moveRoad, type RoadSpec } from '../../src/terrain/road-design.ts';
+import type { SurfaceTile } from '../../src/terrain/surface-format.ts';
+import { moveWallEdits, type WallEdit } from '../../src/terrain/wall-edits.ts';
 
 /** Lambert-93 metres of the corner the dabs are placed from. */
 export interface Origin {
@@ -17,13 +25,27 @@ export interface Origin {
   y: number;
 }
 
-/** The strokes and the corner they were placed from. */
-export function readStrokes(file: Buffer): { origin: Origin; strokes: Stroke[] } {
-  return JSON.parse(gunzipSync(file).toString('utf8')) as { origin: Origin; strokes: Stroke[] };
+export interface StrokesFile {
+  /** The corner they were placed from. */
+  origin: Origin;
+  strokes: Stroke[];
+  walls: WallEdit[];
+  roads: RoadSpec[];
 }
 
-export function writeStrokes(strokes: Stroke[], origin: Origin): Buffer {
-  return gzipSync(JSON.stringify({ origin, strokes }), { level: 9 });
+/** The strokes, the quay fixes and the roads, and the corner they were placed from. */
+export function readStrokes(file: Buffer): StrokesFile {
+  const read = JSON.parse(gunzipSync(file).toString('utf8')) as Partial<StrokesFile> & { origin: Origin; strokes: Stroke[] };
+  return { origin: read.origin, strokes: read.strokes, walls: read.walls ?? [], roads: read.roads ?? [] };
+}
+
+export function writeStrokes(file: StrokesFile): Buffer {
+  return gzipSync(JSON.stringify(file), { level: 9 });
+}
+
+/** Everything in a strokes file moved by (de, dn) metres. */
+export function moveAll(file: Omit<StrokesFile, 'origin'>, de: number, dn: number): Omit<StrokesFile, 'origin'> {
+  return { strokes: moveStrokes(file.strokes, de, dn), walls: moveWallEdits(file.walls, de, dn), roads: file.roads.map((r) => moveRoad(r, de, dn)) };
 }
 
 /** The strokes moved by (de, dn) metres: placed from a corner that far south-west. */
@@ -35,7 +57,7 @@ export function moveStrokes(strokes: Stroke[], de: number, dn: number): Stroke[]
       dabs[k] = dabs[k]! + de;
       dabs[k + 1] = dabs[k + 1]! + dn;
     }
-    return { ...s, dabs };
+    return { ...s, dabs, ...(s.road ? { road: moveRoad(s.road, de, dn) } : {}) };
   });
 }
 
@@ -57,6 +79,18 @@ export function replayStrokes(H: Float32Array, size: number, strokes: Stroke[]):
 
   let dabs = 0;
   for (const stroke of strokes) {
+    // Paint changes what the ground is made of, not its height.
+    if (stroke.tool === 'surface') continue;
+    if (stroke.tool === 'road') {
+      if (stroke.road) {
+        gradeRoad(stroke.road, size, (i, j, target, w) => {
+          keepOriginal(i, j);
+          const k2 = j * size + i;
+          H[k2] = H[k2]! + (target - H[k2]!) * w;
+        });
+      }
+      continue;
+    }
     for (let k = 0; k + 3 < stroke.dabs.length; k += 4) {
       const e = stroke.dabs[k]!;
       const n = stroke.dabs[k + 1]!;
@@ -100,6 +134,34 @@ export function replayStrokes(H: Float32Array, size: number, strokes: Stroke[]):
     }
   }
   return dabs;
+}
+
+/**
+ * The surface strokes replayed, in order, on 64 m tiles of a code per metre (src/terrain/surface.ts):
+ * every sample inside a dab's radius takes the stroke's surface. Tiles left with nothing painted
+ * but the build's own are dropped.
+ */
+export function replaySurface(strokes: Stroke[], size: number): SurfaceTile[] {
+  const T = EDIT_TILE;
+  const tiles = new Map<number, SurfaceTile>();
+  for (const stroke of strokes) {
+    if (stroke.tool !== 'surface' || stroke.surface === undefined) continue;
+    for (let k = 0; k + 3 < stroke.dabs.length; k += 4) {
+      const [e, n, r] = [stroke.dabs[k]!, stroke.dabs[k + 1]!, stroke.dabs[k + 2]!];
+      for (let j = Math.max(Math.ceil(n - r), 0); j <= Math.min(Math.floor(n + r), size - 1); j++) {
+        for (let i = Math.max(Math.ceil(e - r), 0); i <= Math.min(Math.floor(e + r), size - 1); i++) {
+          if (Math.hypot(i - e, j - n) >= r) continue;
+          const tx = Math.floor(i / T);
+          const ty = Math.floor(j / T);
+          const key = ty * 4096 + tx;
+          let tile = tiles.get(key);
+          if (!tile) tiles.set(key, (tile = { tx, ty, codes: new Uint8Array(T * T) }));
+          tile.codes[(j % T) * T + (i % T)] = stroke.surface;
+        }
+      }
+    }
+  }
+  return [...tiles.values()].filter((t) => t.codes.some((c) => c > 1));
 }
 
 /** The ground around a dab, box-blurred over a sixth of its radius (at least a metre), as the viewer's Smooth. */

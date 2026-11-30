@@ -99,10 +99,10 @@ export function createTerrainGPU(data: TerrainData, maxTextureSize: number): Ter
 const PER_LAYER = 16;
 const LAYER = EDIT_TILE * 4;
 
-/** The edit tiles' GPU home: layers of 256 × 256, sixteen tiles each, delta and keep. */
+/** The edit tiles' GPU home: layers of 256 × 256, sixteen tiles each: delta, keep, the surface painted since the last build and the one it replayed. */
 function editAtlas(layers: number): THREE.DataArrayTexture {
-  const t = new THREE.DataArrayTexture(new Float32Array(LAYER * LAYER * 2 * layers), LAYER, LAYER, layers);
-  t.format = THREE.RGFormat;
+  const t = new THREE.DataArrayTexture(new Float32Array(LAYER * LAYER * 4 * layers), LAYER, LAYER, layers);
+  t.format = THREE.RGBAFormat;
   t.type = THREE.FloatType;
   t.minFilter = THREE.NearestFilter;
   t.magFilter = THREE.NearestFilter;
@@ -134,13 +134,15 @@ export function syncEdits(gpu: TerrainGPU, edits: TerrainEdits): void {
     const sub = tile.slot % PER_LAYER;
     const ox = (sub % 4) * EDIT_TILE;
     const oy = Math.floor(sub / 4) * EDIT_TILE;
-    const base = layer * LAYER * LAYER * 2;
+    const base = layer * LAYER * LAYER * 4;
     for (let y = 0; y < EDIT_TILE; y++) {
       for (let x = 0; x < EDIT_TILE; x++) {
         const k = y * EDIT_TILE + x;
-        const at = base + ((oy + y) * LAYER + ox + x) * 2;
+        const at = base + ((oy + y) * LAYER + ox + x) * 4;
         data[at] = tile.delta[k]!;
         data[at + 1] = tile.keep[k]!;
+        data[at + 2] = tile.surface[k]!;
+        data[at + 3] = tile.built[k]!;
       }
     }
     if (!grow) atlas.addLayerUpdate(layer);

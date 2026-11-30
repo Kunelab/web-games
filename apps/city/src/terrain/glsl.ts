@@ -159,16 +159,28 @@ float patchAt(vec2 p) {
   return mix(a, c, fr.y) * scale;
 }
 
-// Hand edits (edits.ts): delta and noise kept, every metre, in 64 m tiles found through an index.
-vec2 editTexel(ivec2 i) {
+// Hand edits (edits.ts): delta and noise kept, and the surface painted, every metre, in 64 m
+// tiles found through an index.
+vec4 editTexel4(ivec2 i) {
   i = clamp(i, ivec2(0), ivec2(int(AREA_SIZE) - 1));
   ivec2 t = i / EDIT_TILE;
   int slot = int(texelFetch(tEditIndex, t, 0).r + 0.5) - 1;
-  if (slot < 0) return vec2(0.0, 1.0);
+  if (slot < 0) return vec4(0.0, 1.0, 0.0, 0.0);
   // Sixteen tiles to a 256 × 256 layer, four by four.
   int sub = slot % 16;
   ivec2 at = ivec2(sub % 4, sub / 4) * EDIT_TILE + i - t * EDIT_TILE;
-  return texelFetch(tEditAtlas, ivec3(at, slot / 16), 0).rg;
+  return texelFetch(tEditAtlas, ivec3(at, slot / 16), 0);
+}
+
+vec2 editTexel(ivec2 i) {
+  return editTexel4(i).rg;
+}
+
+// The surface painted at the sample nearest p (surface.ts): since the last build, else by it; 0 none.
+int paintedSurface(vec2 p) {
+  if (uEditOn < 0.5) return 0;
+  vec4 t = editTexel4(ivec2(floor(p + 0.5)));
+  return int((t.b > 0.5 ? t.b : t.a) + 0.5);
 }
 
 vec2 editAt(vec2 p) {

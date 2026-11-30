@@ -1,6 +1,11 @@
-/** The overlay: what is under the cursor, the layer switches, the tide, and what it all costs. */
+/**
+ * The overlay, kept small: a menu bar at the top left (Go, View, Time, Tools, Show), a clock at the
+ * top right, and a line of keys at the bottom. Everything else is a card the Show menu puts up or
+ * takes down (the weather, what is under the cursor, statistics), remembered in this browser.
+ */
 import { ACTIONS, type Keymap } from './keys.ts';
 import type { TerrainHeader } from './terrain/format.ts';
+import { type MenuItem, MenuBar, Prefs } from './ui/menu.ts';
 
 export interface HudState {
   ortho: boolean;
@@ -9,6 +14,7 @@ export interface HudState {
   water: boolean;
   edges: boolean;
   roads: boolean;
+  walls: boolean;
   scale: boolean;
   clouds: boolean;
   edits: boolean;
@@ -20,6 +26,8 @@ export interface HudState {
   followTide: boolean;
   relief: number;
 }
+
+type Switch = keyof Omit<HudState, 'tide' | 'relief' | 'followTide'>;
 
 export interface Pointed {
   x: number;
@@ -33,20 +41,21 @@ export interface Pointed {
   water: { depth: number; level: number; still: boolean } | null;
 }
 
-const SWITCHES: { key: keyof Omit<HudState, 'tide' | 'relief' | 'followTide'>; label: string }[] = [
-  { key: 'ortho', label: 'Aerial photo (reference)' },
-  { key: 'noise', label: 'Seeded noise' },
-  { key: 'patches', label: 'Patches (second pass)' },
-  { key: 'edits', label: 'Hand edits (third pass)' },
-  { key: 'water', label: 'Water' },
-  { key: 'clouds', label: 'Clouds and their shadows' },
-  { key: 'scale', label: 'Scale models: person, tree, tower' },
-  { key: 'edges', label: 'Area walls' },
-  { key: 'roads', label: 'Roads' },
-  { key: 'patchTint', label: 'Show patched blocks' },
-  { key: 'lodTint', label: 'Show detail levels' },
-  { key: 'wireframe', label: 'Wireframe' }
-];
+export type ToolId = 'sculpt' | 'surface' | 'walls' | 'roads';
+
+export interface HudActions {
+  reset: () => void;
+  scale: () => void;
+  walk: () => void;
+  drive: () => void;
+  /** Opens a tool of the editor, or closes it (null). */
+  tool: (id: ToolId | null) => void;
+  activeTool: () => ToolId | null;
+}
+
+/** What the Show menu puts on screen. */
+const SHOWN = { clock: true, minimap: true, weather: false, pointer: false, stats: false, hints: true };
+export type Shown = typeof SHOWN;
 
 /** Stops a key at a panel's text, number or slider field; buttons and checkboxes let it through. */
 export function keepFieldKeys(event: KeyboardEvent): void {
@@ -57,6 +66,16 @@ export function keepFieldKeys(event: KeyboardEvent): void {
 const mb = (bytes: number | undefined) => `${((bytes ?? 0) / 1e6).toFixed(1)} MB`;
 const cm = (m: number | undefined) => `${Math.round((m ?? 0) * 100)} cm`;
 
+function card(id: string, title: string): { root: HTMLElement; body: HTMLElement } {
+  const root = document.createElement('section');
+  root.id = id;
+  root.className = 'panel card';
+  root.innerHTML = `<header>${title}</header>`;
+  const body = document.createElement('div');
+  root.append(body);
+  return { root, body };
+}
+
 export class Hud {
   readonly state: HudState = {
     ortho: false,
@@ -65,6 +84,7 @@ export class Hud {
     water: true,
     edges: true,
     roads: true,
+    walls: true,
     scale: true,
     clouds: true,
     edits: true,
@@ -75,94 +95,204 @@ export class Hud {
     followTide: true,
     relief: 1
   };
+  readonly shown = new Prefs('city-shown', SHOWN);
+  readonly menu: MenuBar;
+  /** Where the weather panel puts its controls (the Time menu), its readout (a card) and the clock. */
+  readonly slots: { time: HTMLElement; weather: HTMLElement; clock: HTMLElement };
+  private readonly cards: Record<'weather' | 'pointer' | 'stats', HTMLElement>;
   private readonly pointed: HTMLElement;
   private readonly frame: HTMLElement;
   private readonly tideValue: HTMLElement;
   private readonly reliefValue: HTMLElement;
   private readonly tideInput: HTMLInputElement;
   private readonly followInput: HTMLInputElement;
+  private readonly help: HTMLElement;
+  private readonly keysPanel: HTMLElement;
+  private readonly dash: HTMLElement;
+  private mode: 'map' | 'walk' | 'drive' = 'map';
 
   constructor(
     header: TerrainHeader,
     packBytes: number,
-    onChange: (state: HudState, key: keyof HudState) => void,
-    actions: { reset: () => void; scale: () => void; edit: () => void; walk: () => void; drive: () => void },
-    private readonly keymap: Keymap
+    private readonly onChange: (state: HudState, key: keyof HudState) => void,
+    actions: HudActions,
+    private readonly keymap: Keymap,
+    /** The minimap's element, put at the top of the cards while walking or driving. */
+    private readonly minimap: HTMLElement
   ) {
     const s = header.stats;
-    const hud = document.createElement('div');
-    hud.id = 'hud';
-    hud.className = 'panel';
-    hud.innerHTML = `
-      <h1>Saint-Nazaire</h1>
-      <div class="sub">A disc ${(header.size / 1000).toFixed(1)} km across, real relief, IGN69 heights</div>
-      <dl data-pointed></dl>
-      <section>
-        <div class="tide"><span>Water level</span><b data-tide></b></div>
-        <input type="range" min="-3.5" max="3.5" step="0.05" value="${this.state.tide}" data-key="tide" />
-        <label><input type="checkbox" data-key="followTide" checked /> Follow the Saint-Nazaire tide gauge</label>
-        <div class="sub">Tides here run from about −2.8 m to +3.3 m. The sea only reaches ground it can get to: hollows behind dikes and quays stay dry.</div>
-        <div class="tide"><span>Relief exaggeration</span><b data-relief></b></div>
-        <input type="range" min="1" max="6" step="0.5" value="${this.state.relief}" data-key="relief" />
-      </section>
-      <section>
-        ${SWITCHES.map(
-          ({ key, label }) =>
-            `<label><input type="checkbox" data-key="${key}" ${this.state[key] ? 'checked' : ''} /> ${label}</label>`
-        ).join('')}
-      </section>
-      <section>
-        <dl>
-          <dt>Pack</dt><dd>${mb(packBytes)} (LiDAR at 1 m: ${mb(s.bytesLidar)})</dd>
-          <dt>Base, 8 m</dt><dd>${mb(s.bytesBase)}</dd>
-          <dt>Roughness</dt><dd>${mb(s.bytesRough)}</dd>
-          <dt>Patches</dt><dd>${mb(s.bytesPatches)}, ${header.patchCount} blocks (${(((s.patchedBlocks ?? 0) / (s.blocks ?? 1)) * 100).toFixed(1)}%)</dd>
-          <dt>Patch rule</dt><dd>over ${s.patchThreshold} m, every ${s.patchStep} m</dd>
-          <dt>Error, p95</dt><dd>${cm(s.errorPatchedP95)} patched · ${cm(s.errorUnpatchedP95)} elsewhere</dd>
-        </dl>
-      </section>
-      <section><dl data-frame></dl></section>
-      <section class="buttons"><button data-walk>Walk</button><button data-drive>Drive</button><button data-edit>Edit terrain</button><button data-scale>Go to the scale models</button><button data-reset>Reset view</button></section>
-    `;
-    document.body.append(hud);
-    this.pointed = hud.querySelector('[data-pointed]')!;
-    this.frame = hud.querySelector('[data-frame]')!;
-    this.tideValue = hud.querySelector('[data-tide]')!;
-    this.reliefValue = hud.querySelector('[data-relief]')!;
-    this.tideInput = hud.querySelector('[data-key="tide"]')!;
-    this.followInput = hud.querySelector('[data-key="followTide"]')!;
-    this.showValues();
+    const k = keymap;
 
-    hud.addEventListener('input', (event) => {
-      const input = event.target as HTMLInputElement;
-      const key = input.dataset.key as keyof HudState | undefined;
-      if (!key) return;
-      if (key === 'tide' || key === 'relief') {
-        this.state[key] = Number(input.value);
-        if (key === 'tide' && this.state.followTide) {
-          this.state.followTide = false;
-          this.followInput.checked = false;
-        }
-        this.showValues();
-      } else {
-        this.state[key] = input.checked;
+    // Sliders and the like that live inside the menus.
+    const relief = document.createElement('div');
+    relief.className = 'field';
+    relief.innerHTML = `
+      <div class="row"><span>Relief exaggeration</span><b data-relief></b></div>
+      <input type="range" min="1" max="6" step="0.5" value="${this.state.relief}" data-key="relief" />`;
+    const water = document.createElement('div');
+    water.className = 'field';
+    water.innerHTML = `
+      <div class="row"><span>Water level</span><b data-tide></b></div>
+      <input type="range" min="-3.5" max="3.5" step="0.05" value="${this.state.tide}" data-key="tide" />
+      <label class="row"><span>Follow the tide gauge</span><input type="checkbox" data-key="followTide" checked /></label>
+      <small>Tides run from about −2.8 m to +3.3 m. Hollows behind dikes and quays stay dry.</small>`;
+    const time = document.createElement('div');
+    time.className = 'field time';
+    for (const el of [relief, water]) {
+      el.addEventListener('input', (event) => this.input(event.target as HTMLInputElement));
+      el.addEventListener('keydown', keepFieldKeys);
+    }
+    this.reliefValue = relief.querySelector('[data-relief]')!;
+    this.tideValue = water.querySelector('[data-tide]')!;
+    this.tideInput = water.querySelector('[data-key="tide"]')!;
+    this.followInput = water.querySelector('[data-key="followTide"]')!;
+
+    const check = (key: Switch, label: string): MenuItem => ({
+      type: 'check',
+      label,
+      get: () => this.state[key],
+      set: (on) => {
+        this.state[key] = on;
+        this.onChange(this.state, key);
       }
-      onChange(this.state, key);
     });
-    hud.querySelector('[data-reset]')!.addEventListener('click', actions.reset);
-    hud.querySelector('[data-scale]')!.addEventListener('click', actions.scale);
-    hud.querySelector('[data-edit]')!.addEventListener('click', actions.edit);
-    hud.querySelector('[data-walk]')!.addEventListener('click', actions.walk);
-    hud.querySelector('[data-drive]')!.addEventListener('click', actions.drive);
-    // Keys typed into the panel's fields belong to them, not to the camera or the shortcuts.
-    hud.addEventListener('keydown', keepFieldKeys);
+    const show = (key: keyof Shown, label: string): MenuItem => ({
+      type: 'check',
+      label,
+      get: () => this.shown.values[key],
+      set: (on) => this.setShown(key, on)
+    });
+    const tool = (id: ToolId, label: string, key?: () => string): MenuItem => ({
+      type: 'check',
+      label,
+      key,
+      get: () => actions.activeTool() === id,
+      set: (on) => {
+        actions.tool(on ? id : null);
+        this.menu.show(null);
+      }
+    });
 
+    this.menu = new MenuBar('Saint-Nazaire', [
+      {
+        id: 'go',
+        label: 'Go',
+        items: [
+          { type: 'action', label: 'Walk', key: () => k.label('walk'), run: actions.walk },
+          { type: 'action', label: 'Drive', key: () => k.label('drive'), run: actions.drive },
+          { type: 'line' },
+          { type: 'action', label: 'Scale models', run: actions.scale },
+          { type: 'action', label: 'Reset view', run: actions.reset }
+        ]
+      },
+      {
+        id: 'view',
+        label: 'View',
+        items: [
+          check('water', 'Water'),
+          check('clouds', 'Clouds'),
+          check('roads', 'Roads'),
+          check('walls', 'Quays'),
+          check('scale', 'Scale models'),
+          check('edges', 'Map rim'),
+          check('ortho', 'Aerial photo'),
+          { type: 'line' },
+          {
+            type: 'sub',
+            label: 'Terrain layers',
+            items: [check('noise', 'Seeded noise'), check('patches', 'Patches (second pass)'), check('edits', 'Hand edits')]
+          },
+          {
+            type: 'sub',
+            label: 'Debug',
+            items: [check('patchTint', 'Patched blocks'), check('lodTint', 'Detail levels'), check('wireframe', 'Wireframe')]
+          },
+          { type: 'line' },
+          { type: 'element', element: relief }
+        ]
+      },
+      {
+        id: 'time',
+        label: 'Time',
+        items: [{ type: 'element', element: time }, { type: 'line' }, { type: 'element', element: water }, { type: 'line' }, show('weather', 'Weather details')]
+      },
+      {
+        id: 'tools',
+        label: 'Tools',
+        items: [
+          tool('sculpt', 'Sculpt ground', () => k.label('edit')),
+          tool('surface', 'Terrain type'),
+          tool('walls', 'Fix quays'),
+          tool('roads', 'Build roads')
+        ]
+      },
+      {
+        id: 'show',
+        label: 'Show',
+        items: [
+          show('clock', 'Clock'),
+          show('minimap', 'Minimap (walking, driving)'),
+          show('weather', 'Weather details'),
+          show('pointer', 'Under the cursor'),
+          show('stats', 'Statistics'),
+          show('hints', 'Key hints'),
+          { type: 'line' },
+          { type: 'action', label: 'Keys…', run: () => this.toggleKeys(true) }
+        ]
+      }
+    ]);
+    keymap.onChange(() => this.menu.refresh());
+
+    // The clock at the top right: the weather panel fills it; a click on it opens the Time menu.
+    const clock = document.createElement('div');
+    clock.id = 'clock';
+    clock.className = 'panel';
+    clock.addEventListener('click', (event) => {
+      if ((event.target as HTMLElement).closest('[data-speed-toggle]')) return;
+      event.stopPropagation();
+      this.menu.show(this.menu.open === 'time' ? null : 'time');
+    });
+    document.body.append(clock);
+
+    // Cards, stacked at the right under the clock.
+    const stack = document.createElement('div');
+    stack.id = 'cards';
+    document.body.append(stack);
+    const weather = card('weather-card', 'Weather');
+    const pointer = card('pointer-card', 'Under the cursor');
+    const stats = card('stats-card', 'Statistics');
+    stack.append(minimap, weather.root, pointer.root, stats.root);
+    this.cards = { weather: weather.root, pointer: pointer.root, stats: stats.root };
+    for (const [key, el] of Object.entries(this.cards)) {
+      const close = document.createElement('button');
+      close.className = 'close';
+      close.title = 'Hide';
+      close.textContent = '×';
+      close.addEventListener('click', () => this.setShown(key as keyof Shown, false));
+      el.querySelector('header')!.append(close);
+    }
+    pointer.body.innerHTML = '<dl data-pointed></dl>';
+    stats.body.innerHTML = `
+      <dl data-frame></dl>
+      <dl>
+        <dt>Area</dt><dd>disc ${(header.size / 1000).toFixed(1)} km across, IGN69 heights</dd>
+        <dt>Pack</dt><dd>${mb(packBytes)} (LiDAR at 1 m: ${mb(s.bytesLidar)})</dd>
+        <dt>Base, 8 m</dt><dd>${mb(s.bytesBase)}</dd>
+        <dt>Roughness</dt><dd>${mb(s.bytesRough)}</dd>
+        <dt>Patches</dt><dd>${mb(s.bytesPatches)}, ${header.patchCount} blocks (${(((s.patchedBlocks ?? 0) / (s.blocks ?? 1)) * 100).toFixed(1)}%)</dd>
+        <dt>Patch rule</dt><dd>over ${s.patchThreshold} m, every ${s.patchStep} m</dd>
+        <dt>Error, p95</dt><dd>${cm(s.errorPatchedP95)} patched · ${cm(s.errorUnpatchedP95)} elsewhere</dd>
+      </dl>`;
+    this.pointed = pointer.body.querySelector('[data-pointed]')!;
+    this.frame = stats.body.querySelector('[data-frame]')!;
+    this.slots = { time, weather: weather.body, clock };
+
+    // The keys, one line at the bottom.
     this.help = document.createElement('div');
     this.help.id = 'help';
-    this.help.className = 'panel';
     document.body.append(this.help);
     this.help.addEventListener('click', (event) => {
-      if ((event.target as HTMLElement).closest('[data-keys-open]')) this.keysPanel.hidden = !this.keysPanel.hidden;
+      if ((event.target as HTMLElement).closest('[data-keys-open]')) this.toggleKeys();
     });
 
     // The Keys panel: every action and its key; click one, press the new key.
@@ -178,14 +308,12 @@ export class Hud {
         this.keymap.capturing = b.dataset.bind as (typeof ACTIONS)[number]['action'];
         this.showKeys();
       } else if (b.hasAttribute('data-keys-reset')) this.keymap.reset();
-      else if (b.hasAttribute('data-keys-close')) this.keysPanel.hidden = true;
+      else if (b.hasAttribute('data-keys-close')) this.toggleKeys(false);
     });
     keymap.onChange(() => {
       this.showHelp();
       this.showKeys();
     });
-    this.showHelp();
-    this.showKeys();
 
     this.dash = document.createElement('div');
     this.dash.id = 'dash';
@@ -193,22 +321,59 @@ export class Hud {
     this.dash.hidden = true;
     document.body.append(this.dash);
 
-    const credits = document.createElement('div');
+    // The sources, one short line; the full credits on a click.
+    const credits = document.createElement('button');
     credits.id = 'credits';
-    credits.className = 'panel';
-    credits.textContent = header.attribution.join(' · ');
+    credits.textContent = 'Sources: IGN, EMODnet, ERA5, Shom';
+    credits.title = header.attribution.join('\n');
+    const full = header.attribution.join(' · ');
+    credits.addEventListener('click', () => {
+      const open = credits.classList.toggle('open');
+      credits.textContent = open ? full : 'Sources: IGN, EMODnet, ERA5, Shom';
+    });
     document.body.append(credits);
+
+    this.showValues();
+    this.showHelp();
+    this.showKeys();
+    for (const key of Object.keys(SHOWN) as (keyof Shown)[]) this.setShown(key, this.shown.values[key]);
   }
 
-  private readonly help: HTMLElement;
-  private readonly keysPanel: HTMLElement;
-  private readonly dash: HTMLElement;
-  private mode: 'map' | 'walk' | 'drive' = 'map';
+  private input(input: HTMLInputElement): void {
+    const key = input.dataset.key as keyof HudState | undefined;
+    if (!key) return;
+    if (key === 'tide' || key === 'relief') {
+      this.state[key] = Number(input.value);
+      if (key === 'tide' && this.state.followTide) {
+        this.state.followTide = false;
+        this.followInput.checked = false;
+      }
+      this.showValues();
+    } else if (key === 'followTide') {
+      this.state.followTide = input.checked;
+    }
+    this.onChange(this.state, key);
+  }
+
+  /** Puts a card, the clock or the keys line up or takes it down, and remembers it. */
+  setShown(key: keyof Shown, on: boolean): void {
+    this.shown.set(key, on);
+    if (key === 'clock') this.slots.clock.hidden = !on;
+    else if (key === 'hints') this.help.hidden = !on;
+    else if (key === 'minimap') this.minimap.hidden = !on || this.mode === 'map';
+    else this.cards[key].hidden = !on;
+    this.menu.refresh();
+  }
+
+  toggleKeys(on = this.keysPanel.hidden): void {
+    this.keysPanel.hidden = !on;
+  }
 
   /** Map view, walking or driving: the help tells the keys that work now, by their names on this keyboard. */
   setMode(mode: 'map' | 'walk' | 'drive'): void {
     this.mode = mode;
     this.dash.hidden = mode !== 'drive';
+    this.minimap.hidden = mode === 'map' || !this.shown.values.minimap;
     this.showHelp();
   }
 
@@ -225,15 +390,13 @@ export class Hud {
     const k = this.keymap;
     const keys = '<button data-keys-open title="See or change the keys">Keys</button>';
     this.help.innerHTML = this.mode === 'drive'
-      ? `<kbd>Click</kbd> take the mouse · <kbd>${k.label('forward')}</kbd> throttle · <kbd>${k.label('back')}</kbd> brake, reverse · <kbd>${k.label('left')}${k.label('right')}</kbd> steer · ` +
-        `<kbd>${k.label('jump')}</kbd> handbrake · <kbd>${k.label('view')}</kbd> camera · <kbd>${k.label('drive')}</kbd> get out · <kbd>${k.label('walk')}</kbd> map · ${keys}`
+      ? `<kbd>${k.label('forward')}</kbd> throttle · <kbd>${k.label('back')}</kbd> brake · <kbd>${k.label('left')}${k.label('right')}</kbd> steer · ` +
+        `<kbd>${k.label('jump')}</kbd> handbrake · <kbd>${k.label('view')}</kbd> camera · <kbd>${k.label('drive')}</kbd> get out · <kbd>${k.label('walk')}</kbd> map ${keys}`
       : this.mode === 'walk'
-      ? `<kbd>Click</kbd> take the mouse · <kbd>${k.moveKeys()}</kbd> walk · <kbd>${k.label('run')}</kbd> run · <kbd>${k.label('sprint')}</kbd> sprint · ` +
-        `<kbd>${k.label('jump')}</kbd> jump · <kbd>${k.label('view')}</kbd> first/third person · <kbd>${k.label('drive')}</kbd> car · <kbd>${k.label('walk')}</kbd> map · ${keys}`
-      : `<kbd>Left drag</kbd> pan · <kbd>Right drag</kbd> turn · <kbd>Wheel</kbd> zoom · <kbd>${k.moveKeys()}</kbd> move · ` +
-        `<kbd>${k.label('run')}</kbd> faster · <kbd>${k.label('walk')}</kbd> walk · <kbd>${k.label('drive')}</kbd> drive · <kbd>${k.label('edit')}</kbd> edit terrain · ${keys}`;
-    (document.querySelector('[data-walk]') as HTMLElement | null)?.setAttribute('title', k.label('walk'));
-    (document.querySelector('[data-edit]') as HTMLElement | null)?.setAttribute('title', k.label('edit'));
+      ? `<kbd>${k.moveKeys()}</kbd> walk · <kbd>${k.label('run')}</kbd> run · <kbd>${k.label('jump')}</kbd> jump · ` +
+        `<kbd>${k.label('view')}</kbd> view · <kbd>${k.label('drive')}</kbd> car · <kbd>${k.label('walk')}</kbd> map ${keys}`
+      : `<kbd>Drag</kbd> pan · <kbd>Right drag</kbd> turn · <kbd>Wheel</kbd> zoom · <kbd>${k.moveKeys()}</kbd> move · ` +
+        `<kbd>${k.label('walk')}</kbd> walk · <kbd>${k.label('drive')}</kbd> drive · <kbd>${k.label('edit')}</kbd> tools ${keys}`;
   }
 
   private showKeys(): void {
@@ -265,6 +428,11 @@ export class Hud {
     this.showValues();
   }
 
+  /** Whether the cursor card is up: no need to work out what is under the cursor otherwise. */
+  get pointing(): boolean {
+    return this.shown.values.pointer;
+  }
+
   setPointed(p: Pointed | null): void {
     this.pointed.innerHTML = p
       ? `<dt>Ground</dt><dd>${p.height.toFixed(2)} m, ${p.ground}${p.patched ? ', patched' : ''}</dd>
@@ -272,6 +440,10 @@ export class Hud {
          <dt>Lambert-93</dt><dd>${p.x.toFixed(0)}, ${p.y.toFixed(0)}</dd>
          <dt>Lat, lon</dt><dd>${p.lat.toFixed(5)}, ${p.lon.toFixed(5)}</dd>`
       : '<dt>Point at the ground</dt><dd></dd>';
+  }
+
+  get showingStats(): boolean {
+    return this.shown.values.stats;
   }
 
   setFrame(f: { fps: number; nodes: number; triangles: number; altitude: number }): void {

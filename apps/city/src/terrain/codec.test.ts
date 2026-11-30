@@ -2,7 +2,6 @@ import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
 
 import { Reader, Writer } from './codec.ts';
-import { decodeRoads, encodeRoads, RoadKind } from './roads-format.ts';
 import { decodeWalls, encodeWalls } from './walls-format.ts';
 
 describe('codec', () => {
@@ -14,12 +13,7 @@ describe('codec', () => {
     assert.deepEqual([...r.series(4, 0.25)], [10.25, -3.5, 20271.75, 0]);
   });
 
-  it('round-trips roads and walls', () => {
-    const roads = [
-      { kind: RoadKind.Paved, width: 7, lanes: 2, points: [[100, 200], [150.5, 260.25]] as [number, number][] },
-      { kind: RoadKind.Path, width: 1.5, lanes: 0, points: [[20000, 3], [19990.75, 10]] as [number, number][] }
-    ];
-    assert.deepEqual(decodeRoads(encodeRoads(roads)), roads);
+  it('round-trips walls', () => {
     const walls = {
       half: 2,
       cap: 2,

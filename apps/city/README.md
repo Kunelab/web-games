@@ -6,6 +6,15 @@ of its weather, viewed in three.js. The ground can be reshaped by hand in the vi
 
 ## Run it
 
+From a fresh clone, one command installs the packages, downloads the sources and builds the
+terrain (it needs Node 22, and gets pnpm through corepack if it is missing):
+
+```bash
+node apps/city/scripts/setup.mjs   # or pnpm city:setup; --rebuild, --no-build, --dev
+```
+
+Or step by step:
+
 ```bash
 cd apps/city
 pnpm terrain:fetch   # once: ~1.5 GB of IGN LiDAR tiles (the 384 km tiles that reach the disc) + EMODnet + aerial photo + IGN BD TOPO (water, buildings, tanks, quays, roads) into data/raw
@@ -19,7 +28,16 @@ fetches it again. Open `http://localhost:5180/?parity` to check the GPU and CPU 
 agree (the console reports the worst difference; 0.16 mm on a Radeon R9).
 
 Controls: left drag pans, right drag turns (past horizontal it tilts up into the sky), the wheel
-zooms to the cursor, WASD/arrows move, Shift goes faster, T opens the terrain editor.
+zooms to the cursor, WASD/arrows move, Shift goes faster, T opens the tools.
+
+The screen keeps to a menu bar at the top left (Go, View, Time, Tools, Show), a clock at the top
+right and a line of keys at the bottom. View holds the layers (Terrain layers and Debug are
+submenus), Time the calendar, the speed and the water level; Show puts up or takes down the
+weather details, what is under the cursor, the statistics, the clock, the keys line and the
+minimap, and this browser remembers it. While walking or driving the **minimap** sits at the top
+right (`src/minimap.ts`): the land from above, turned so the way you face is up, with the roads
+and the quays, zooming out as you go faster (about 140 m around you on foot, half a kilometre at
+motorway speed).
 `?at=2026-01-08T16:00Z&speed=0` opens at a given moment, paused.
 
 ## What the viewer shows
@@ -68,13 +86,33 @@ zooms to the cursor, WASD/arrows move, Shift goes faster, T opens the terrain ed
   thick from below the bed to the ground on top, weedy below the highest tide, their coping
   running on 2 m over the quay. The ground is level with the coping right up to it, and narrow
   piers and slots between two walls are decked in concrete you can walk and drive on.
-- **Roads** painted on the ground (IGN BD TOPO, 2,147 km at ground level): tarmac with centre and
-  edge lines, gravel, tracks and footpaths. Drawn from above into four textures that follow the
-  camera (256 m at 25 cm a texel up to 16 km), so they lie exactly on the ground at any distance.
-- **Driving** (E, or the Drive button): a car on the nearest road to the view's pivot, or beside
-  you when walking (E again to get in or out). W/Z throttle, S brake and, held when stopped,
-  reverse; A/D (Q/D) steer, Space handbrake, V the driver's seat or the chase camera, F the map.
-  A gamepad works too (stick, triggers, A for the handbrake). Its engine and tyres are heard.
+- **Roads built by hand** (Tools → Build roads), as French roads are: autoroutes 2×3 and 2×2,
+  voie express, bretelle (one way), route nationale, départementale, rue with its pavements and
+  kerbs, chemin. Each on a deck 30 cm above the ground graded under it and eased back into the
+  land (embankments and cuttings at 2 in 3), its lanes 3–3.5 m, hard shoulders, verges,
+  markings (39/13 m dashes on fast roads, 3/10 m on others, continuous edges), barriers
+  (glissières), a central separation (painted, a double rail or a concrete GBA) and bike lanes
+  if asked. Laid out as straights and circular curves of the profile's radius, banked a little
+  into them. Its slope holds a grade from 0, 1, 2, 3, 5, 8 and 13° over 60 m or more, no steeper
+  than the profile allows (an autoroute 3°), with rounded crests and dips; **Stunt** drops the
+  rule: up to 35°, curves banked up to 40°. Click a road to put a pedestrian crossing or traffic
+  lights on it (with stop lines; the lights cycle green 30 s, amber 3 s, and roads crossing at
+  right angles take turns). A road started or ended on another is joined to it, at its height.
+  For whoever moves on them, `src/terrain/road-network.ts` says which lane a point is in, which
+  way it runs and its speed limit, the light ahead and what it shows, and where roads meet.
+  IGN's roads are no longer drawn (the build still levels the ground under them).
+- **Driving** (E, or Go → Drive): a car in the nearest lane of a road within 1.5 km of the
+  view's pivot, facing the way it runs (else on dry ground), or beside you when walking (E again
+  to get in or out). W/Z throttle, S brake and, held when stopped, reverse; A/D (Q/D) steer,
+  Space handbrake, V the driver's seat or the chase camera, F the map. A gamepad works too
+  (stick, triggers, A for the handbrake). It grips by what it drives on: a road's tarmac,
+  shoulder or verge, painted ground, the ground's class; and stops against barriers.
+- **The engine heard** (`src/vehicle/engine-worklet.ts`): a small petrol three-cylinder, like a
+  1.0 litre Yaris's, made pulse by pulse in an AudioWorklet: a firing every 240° of crank, each a
+  pressure pulse with its cylinder's own strength and timing and a little chance in it, ringing
+  in the exhaust pipe and out through the silencer, which opens with the load; the intake
+  breathes under load. Only the firing rate follows the revs, the resonances stay put, so it
+  thuds rather than buzzes. The tyres squeal when they slide.
 - **Shadows** of what moves: the character and the car cast the sun's shadow on the ground, the
   quays and the decks, redrawn every frame around them.
 - **Walking** (F): first person on the ground, or from behind the character (V). Click to take
@@ -86,14 +124,27 @@ zooms to the cursor, WASD/arrows move, Shift goes faster, T opens the terrain ed
   or from Chrome's keyboard map), so AZERTY reads ZQSD. Kept in this browser.
 - **The Sun on the water**: a disc its own size on calm water, glitter on the chop up close, and
   from afar a soft glare spread by the wind's wave slopes (Cox and Munk).
-- **The terrain editor** (T): Raise, Lower, Flatten (to where the stroke starts or a typed
-  level, taking the noise away), Smooth and Restore brushes, radius and strength, undo/redo,
-  Save. In `pnpm dev`, Save writes `public/terrain-edits/saint-nazaire.json` (elsewhere it
-  downloads it). The save holds every brush dab; `pnpm terrain:build` adds them to
-  `terrain-edits/saint-nazaire.strokes.gz` (kept in git) and replays all of them on the ground it
-  builds, every time, like Flight Simulator's terraforming: never baked, so they hold whatever the
-  pipeline becomes. The first 2,707 tiles of edits, made before strokes, stay baked in
-  `terrain-edits/saint-nazaire.edits`. The viewer's file is put aside in `data/edits-backup/`.
+- **The tools** (T, or the Tools menu), one panel with one undo/redo and one Save for all:
+  - *Sculpt*: Raise, Lower, Flatten (to where the stroke starts or a typed level, taking the
+    noise away), Smooth and Restore brushes, radius and strength.
+  - *Terrain type*: paints what the ground is made of, a metre at a time: grass, field, sand,
+    mud, rock, gravel, concrete, tarmac, or Auto (back to the build's own class). The car grips
+    accordingly.
+  - *Fix quays*: pick a wall to delete it or turn it round (its top on the other side), draw a
+    missing one corner by corner (its high side read from the ground, or flipped), or erase part
+    of one with a brush. The viewer shows the walls as they will stand; the build squares the
+    ground against them and decks them.
+  - *Build roads*: above.
+
+  In `pnpm dev`, Save writes `public/terrain-edits/saint-nazaire.json` (elsewhere it downloads
+  it). The save holds every brush dab, paint stroke, quay fix and road; `pnpm terrain:build` adds
+  them to `terrain-edits/saint-nazaire.strokes.gz` (kept in git) and replays all of them on the
+  ground it builds, every time, like Flight Simulator's terraforming: never baked, so they hold
+  whatever the pipeline becomes (a road's stroke grades its ground; a deleted wall goes wherever
+  the build finds it again). It writes the paint and the roads for the viewer
+  (`public/terrain/saint-nazaire-surface.bin`, `-roads.json`). The first 2,707 tiles of edits,
+  made before strokes, stay baked in `terrain-edits/saint-nazaire.edits`. The viewer's file is
+  put aside in `data/edits-backup/`.
 
 ## How the ground is stored
 
@@ -236,10 +287,18 @@ the Shom tide gauge in the harbour every 10 minutes, put on IGN69 with the gauge
 - `src/terrain/`: the pack (`format.ts`), its CPU height function (`height.ts`) and GPU twin
   (`glsl.ts`, `gpu.ts`), the LOD, the shaders, and the small files' formats (`walls-format.ts`,
   `roads-format.ts`, both on `codec.ts`; `site.ts` holds the constants of the place).
-- `src/`: `main.ts` sets the scene up and runs the frame; `load.ts` fetches; `modes.ts` switches
-  between the map, walking (`walker.ts`) and driving (`vehicle/`: `car.ts` the simulation,
-  `car-model.ts`, `driver.ts` the controls and cameras, `surfaces.ts`, `engine-sound.ts`);
-  `roads.ts` paints the roads; `walls.ts` draws the quays; `sky/` the weather and the sky.
+- `src/`: `main.ts` sets the scene up and runs the frame; `load.ts` fetches; `hud.ts` the menu
+  bar (`ui/menu.ts`), the clock, the cards and the keys line; `weather-panel.ts` the Time menu,
+  the clock and the weather card; `modes.ts` switches between the map, walking (`walker.ts`) and
+  driving (`vehicle/`: `car.ts` the simulation, `car-model.ts`, `driver.ts` the controls and
+  cameras, `surfaces.ts`, `engine-sound.ts` and `engine-worklet.ts`); `editor.ts` the tools'
+  panel and `tools/` the tools (`sculpt.ts`, `surface.ts`, `quays.ts`, `roads.ts`); `roads.ts`
+  draws the roads; `walls.ts` the quays; `stand.ts` what stands on the ground and can be stood
+  on; `minimap.ts`; `sky/` the weather and the sky.
+- `src/terrain/` also: `road-design.ts` (profiles, layout, plan, grades, grading),
+  `road-network.ts` (lanes, lights, junctions), `wall-edits.ts` (quay fixes), `surface.ts` and
+  `surface-format.ts` (painted ground).
+- `scripts/setup.mjs`: everything from a fresh clone in one command.
 - `scripts/dev/`: checks to run by hand: `car-test.ts` (the car on flat ground: 0–100 km/h,
   braking, cornering), `same-build.ts <dir>` (a build's files against a reference copy).
 
@@ -247,8 +306,10 @@ the Shom tide gauge in the harbour every 10 minutes, put on IGN69 with the gauge
 
 - Where IGN has no quay line, or the drop is under 1.2 m, a vertical edge still comes out as a
   slope; the 8 m ground classes show as steps of colour on the mudflats.
-- Roads are painted, not built: bridges and tunnels are left out (the car cannot cross the
-  Saint-Nazaire bridge), and a road over a hand-raised dike follows the dike.
+- Roads built by hand overlap where they meet (no junction geometry yet), and there are no
+  bridges or tunnels: a road follows the graded ground, so the car cannot cross the estuary.
+- A quay drawn by hand stands on the ground as it is until the next build squares the ground
+  against it and decks it.
 - The car's collisions are its corners and bumpers against the ground, walls and the scale
   models; it does not hit buildings (there are none yet).
 - Structures without a BD TOPO footprint (bridge pylons) stay as ground.
