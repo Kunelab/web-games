@@ -32,7 +32,8 @@ export interface Surface {
 
 export interface CarWorld {
   /** Ground height (world y) at world x, z: terrain, wall tops and decks. */
-  ground(x: number, z: number): number;
+  /** The ground's height at world x, z; for a point at height `y`, inside a tunnel, its floor. */
+  ground(x: number, z: number, y?: number): number;
   /** Water surface (world y) at world x, z, or -Infinity. */
   water(x: number, z: number): number;
   /** What the ground at world x, z is made of. */
@@ -88,6 +89,8 @@ const REVERSE = 3.4;
 const FINAL = 4.06;
 const EFFICIENCY = 0.88;
 const SHIFT_TIME = 0.28;
+/** Seconds in a gear before the box will shift down again. */
+const DWELL = 0.8;
 const FRONT_SHARE = 0.4;
 const BRAKE = [2600, 1500];
 const HANDBRAKE = 3200;
@@ -152,8 +155,9 @@ export class Car {
   readonly wheels = [new Wheel(-TRACK, FRONT_Z), new Wheel(TRACK, FRONT_Z), new Wheel(-TRACK, REAR_Z), new Wheel(TRACK, REAR_Z)];
   gear = 1;
   rpm = IDLE;
-  /** Shift in progress: seconds left of the torque cut. */
+  /** Shift in progress: seconds left of the torque cut; seconds since the last shift. */
   shifting = 0;
+  private sinceShift = 0;
   /** The engine drowned. */
   flooded = false;
   /** Seconds since the car stood still with the brake held, for engaging reverse. */
@@ -296,7 +300,7 @@ export class Car {
   /** How far down the body's axis from `from` the ground is, within `reach`; null if further. */
   private cast(from: THREE.Vector3, reach: number): number | null {
     const down = this.tmp.copy(this.up).negate();
-    const below = (t: number) => from.y + down.y * t - this.world.ground(from.x + down.x * t, from.z + down.z * t);
+    const below = (t: number) => from.y + down.y * t - this.world.ground(from.x + down.x * t, from.z + down.z * t, from.y + down.y * t);
     if (below(0) <= 0) return 0;
     let a = 0;
     let found = -1;
@@ -319,10 +323,10 @@ export class Car {
   }
 
   /** Unit normal of the ground at world x, z, into `out`. */
-  private groundNormal(x: number, z: number, out: THREE.Vector3): THREE.Vector3 {
+  private groundNormal(x: number, z: number, out: THREE.Vector3, y?: number): THREE.Vector3 {
     const d = 0.3;
     const g = this.world;
-    return out.set(g.ground(x - d, z) - g.ground(x + d, z), 2 * d, g.ground(x, z - d) - g.ground(x, z + d)).normalize();
+    return out.set(g.ground(x - d, z, y) - g.ground(x + d, z, y), 2 * d, g.ground(x, z - d, y) - g.ground(x, z + d, y)).normalize();
   }
 
   private steering(dt: number, input: CarInput, speed: number): void {
@@ -363,13 +367,20 @@ export class Car {
     const target = slipping ? Math.max(IDLE + pedal * 2200, wheelRpm) : wheelRpm;
     this.rpm += (Math.max(target, IDLE) - this.rpm) * Math.min(1, dt * (slipping ? 8 : 40));
 
-    // Automatic box.
+    // Automatic box. It shifts on the revs the road speed gives, not the driven wheels': a wheel
+    // spinning on grass or in the air would shift it up, and once it grips again, straight back
+    // down (a 2-3-2 hunt). It shifts down only where the lower gear lands well under the shift
+    // up, and not within DWELL of a shift unless the engine is about to stall.
+    this.sinceShift += dt;
     if (this.shifting > 0) this.shifting -= dt;
     else if (this.gear > 0) {
+      const roadRpm = ((Math.abs(speed) / WHEEL_RADIUS) * GEARS[this.gear - 1]! * FINAL * 60) / (2 * Math.PI);
       const up = pedal > 0.6 ? 6200 : 4200;
-      const down = pedal > 0.8 ? 3600 : 1900;
-      if (this.rpm > up && this.gear < GEARS.length) this.shift(this.gear + 1);
-      else if (this.rpm < down && this.gear > 1) this.shift(this.gear - 1);
+      // Floored under 4,500 rpm, it kicks down for power; otherwise only when the revs sag.
+      const down = pedal > 0.8 ? 4500 : 1900;
+      const lower = this.gear > 1 ? (roadRpm * GEARS[this.gear - 2]!) / GEARS[this.gear - 1]! : Infinity;
+      if (roadRpm > up && this.gear < GEARS.length) this.shift(this.gear + 1);
+      else if (this.gear > 1 && roadRpm < down && lower < up - 700 && (this.sinceShift > DWELL || roadRpm < 1200)) this.shift(this.gear - 1);
     }
 
     const k = Math.min(this.rpm / 1000, TORQUE.length - 1.001);
@@ -409,6 +420,7 @@ export class Car {
   private shift(gear: number): void {
     this.gear = gear;
     this.shifting = SHIFT_TIME;
+    this.sinceShift = 0;
   }
 
   private tyre(w: Wheel, dt: number, input: CarInput): void {
@@ -427,7 +439,7 @@ export class Car {
     const q = this.quaternion;
     // Contact point, and the wheel's heading on the ground.
     const contact = this.at.copy(w.mount).applyQuaternion(q).add(this.position).addScaledVector(this.up, -(w.length + WHEEL_RADIUS));
-    const n = this.groundNormal(contact.x, contact.z, this.normal);
+    const n = this.groundNormal(contact.x, contact.z, this.normal, contact.y + 0.5);
     this.wf.copy(this.forward).applyAxisAngle(this.up, -w.steer);
     this.wf.addScaledVector(n, -this.wf.dot(n)).normalize();
     this.ws.crossVectors(this.wf, n).normalize(); // to the right of the wheel's heading
@@ -498,10 +510,10 @@ export class Car {
     const q = this.quaternion;
     for (const [x, y, z] of HULL) {
       const p = this.at.set(x, y, z).applyQuaternion(q).add(this.position);
-      const g = this.world.ground(p.x, p.z);
+      const g = this.world.ground(p.x, p.z, p.y);
       let depth = g - p.y;
       let n: THREE.Vector3 | null = null;
-      if (depth > 0) n = this.groundNormal(p.x, p.z, this.normal);
+      if (depth > 0) n = this.groundNormal(p.x, p.z, this.normal, p.y);
       // Off the map or into a solid box: pushed back horizontally.
       if (!this.world.inside(p.x, p.z)) {
         n = this.normal.set(-p.x, 0, -p.z).normalize();

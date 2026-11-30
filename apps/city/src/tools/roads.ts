@@ -5,16 +5,19 @@
  * joined to it, at its height: the network (road-network.ts) knows where roads meet.
  */
 import type { Roads } from '../roads.ts';
-import { designRoad, GRADES, type MedianKind, profile, type ProfileId, PROFILES, roadId, roadLength, type RoadSpec, steepest } from '../terrain/road-design.ts';
+import type { Arm, Junction } from '../terrain/junctions.ts';
+import { type ControlKind, designRoad, designRoundabout, GRADES, type MedianKind, profile, type ProfileId, PROFILES, roadId, roadLength, type RoadSpec, saintNazaireBridge, steepest } from '../terrain/road-design.ts';
 import { choices, choose, type Picked, type Tool, type ToolHost } from './tool.ts';
 
-type Mode = 'draw' | 'crossing' | 'lights' | 'select';
+type Mode = 'draw' | 'roundabout' | 'crossing' | 'lights' | 'priority' | 'select';
 
 const MODES: { id: Mode; label: string; key: string; hint: string }[] = [
-  { id: 'draw', label: 'Draw', key: '1', hint: 'Click corners along the way; Enter or a double click builds it. Start or end on a road to join it.' },
-  { id: 'crossing', label: 'Crossing', key: '2', hint: 'Click a road to paint a pedestrian crossing there; click one to take it away.' },
-  { id: 'lights', label: 'Lights', key: '3', hint: 'Click a road to put traffic lights there, with their stop lines; click them to take them away. Crossing roads take turns.' },
-  { id: 'select', label: 'Select', key: '4', hint: 'Click a road to see it, or delete it (the ground it graded stays).' }
+  { id: 'draw', label: 'Draw', key: '1', hint: 'Click corners along the way; Enter or a double click builds it. Start or end on a road to join it; cross one to make a junction. High over a valley or water it becomes a bridge, deep under a hill a tunnel.' },
+  { id: 'roundabout', label: 'Rond-point', key: '2', hint: 'Click where its middle goes. Roads drawn onto its ring give way to it.' },
+  { id: 'crossing', label: 'Crossing', key: '3', hint: 'Click a road to paint a pedestrian crossing there; click one to take it away. Next to traffic lights it gets pedestrian lights.' },
+  { id: 'lights', label: 'Lights', key: '4', hint: 'Click a junction to put traffic lights on all its arms (roads across each other take turns), or a road for lights alone; click again to take them away.' },
+  { id: 'priority', label: 'Priority', key: '5', hint: 'Click a junction near one of its arms to change who comes in there: priority, give way (Cédez le passage) or STOP.' },
+  { id: 'select', label: 'Select', key: '6', hint: 'Click a road to see it, or delete it (the ground it graded stays).' }
 ];
 
 const MEDIANS: { id: MedianKind; label: string }[] = [
@@ -36,14 +39,17 @@ export class RoadsTool implements Tool {
   readonly label = 'Roads';
   readonly panel = document.createElement('div');
   mode: Mode = 'draw';
-  options: { profile: ProfileId; barriers: boolean; median: MedianKind; bike: boolean; maxSlope: number; stunt: boolean } = {
+  options: { profile: ProfileId; barriers: boolean; median: MedianKind; bike: boolean; maxSlope: number; stunt: boolean; structures: boolean } = {
     profile: 'departementale',
     barriers: false,
     median: 'none',
     bike: false,
     maxSlope: 8,
-    stunt: false
+    stunt: false,
+    structures: true
   };
+  /** A roundabout's outer radius, metres. */
+  roundabout = 16;
   private corners: Corner[] = [];
   private cursor: Picked | null = null;
   private previewAt = 0;
@@ -54,21 +60,26 @@ export class RoadsTool implements Tool {
   constructor(
     private readonly host: ToolHost,
     private readonly roads: Roads,
-    private readonly ground: (e: number, n: number) => number
+    private readonly ground: (e: number, n: number) => number,
+    private readonly water: (e: number, n: number) => number,
+    private readonly origin: { x: number; y: number }
   ) {
     this.panel.innerHTML = `
       ${choices('mode', MODES)}
       <div class="hint" data-hint></div>
       <div data-design>
-        <div class="profiles">${PROFILES.map((p) => `<button data-profile="${p.id}" title="${p.hint}">${p.label}</button>`).join('')}</div>
+        <div class="profiles">${PROFILES.filter((p) => !p.ring).map((p) => `<button data-profile="${p.id}" title="${p.hint}">${p.label}</button>`).join('')}</div>
         <label class="row wide"><span>Separation</span><select data-median>${MEDIANS.map((m) => `<option value="${m.id}">${m.label}</option>`).join('')}</select></label>
         <label class="row wide"><span>Steepest</span><select data-slope>${GRADES.slice(1).map((g) => `<option value="${g}">${g}°</option>`).join('')}</select></label>
         <div class="checks">
           <label><input type="checkbox" data-barriers /> Barriers</label>
           <label><input type="checkbox" data-bike /> Bike lanes</label>
           <label title="Slopes up to 35° and curves banked hard: a stunt track"><input type="checkbox" data-stunt /> Stunt</label>
+          <label title="A bridge where the road stands high over a valley or water, a tunnel where it runs deep under a hill"><input type="checkbox" data-structures checked /> Bridges &amp; tunnels</label>
         </div>
+        <div class="actions"><button data-saint-nazaire title="The Saint-Nazaire bridge over the Loire, on its own line, bigger: 80 m over the channel, a 600 m cable-stayed span">Saint-Nazaire bridge</button></div>
       </div>
+      <label class="row" data-roundabout-row><span>Radius</span><input type="range" min="12" max="40" step="1" value="${this.roundabout}" data-roundabout /><b data-roundabout-value></b></label>
       <div class="info" data-info></div>
       <div class="actions"><button data-clear-roads title="Every road on the map, as one step to undo">Remove all roads</button></div>`;
     this.info = this.panel.querySelector('[data-info]')!;
@@ -81,6 +92,11 @@ export class RoadsTool implements Tool {
       else if (b.hasAttribute('data-cancel')) this.cancel();
       else if (b.hasAttribute('data-delete')) this.deleteSelected();
       else if (b.hasAttribute('data-clear-roads')) this.removeAll();
+      else if (b.hasAttribute('data-saint-nazaire')) this.saintNazaire();
+    });
+    this.panel.querySelector<HTMLInputElement>('[data-roundabout]')!.addEventListener('input', (event) => {
+      this.roundabout = Number((event.target as HTMLInputElement).value);
+      this.showMode();
     });
     this.panel.addEventListener('change', (event) => {
       const t = event.target as HTMLInputElement | HTMLSelectElement;
@@ -89,6 +105,7 @@ export class RoadsTool implements Tool {
       else if (t.matches('[data-barriers]')) this.options.barriers = (t as HTMLInputElement).checked;
       else if (t.matches('[data-bike]')) this.options.bike = (t as HTMLInputElement).checked;
       else if (t.matches('[data-stunt]')) this.options.stunt = (t as HTMLInputElement).checked;
+      else if (t.matches('[data-structures]')) this.options.structures = (t as HTMLInputElement).checked;
       this.showPreview(true);
     });
     this.setProfile(this.options.profile);
@@ -122,6 +139,7 @@ export class RoadsTool implements Tool {
 
   private setMode(mode: Mode): void {
     if (mode !== 'draw') this.cancel();
+    if (mode !== 'roundabout') this.roads.showPreview(null);
     if (mode !== 'select') this.select(null);
     this.mode = mode;
     this.showMode();
@@ -131,6 +149,8 @@ export class RoadsTool implements Tool {
     choose(this.panel, 'mode', this.mode);
     this.panel.querySelector('[data-hint]')!.textContent = MODES.find((m) => m.id === this.mode)!.hint;
     (this.panel.querySelector('[data-design]') as HTMLElement).hidden = this.mode !== 'draw';
+    (this.panel.querySelector('[data-roundabout-row]') as HTMLElement).hidden = this.mode !== 'roundabout';
+    this.panel.querySelector('[data-roundabout-value]')!.textContent = `${this.roundabout} m`;
     if (this.mode === 'draw') {
       const spec = this.previewSpec;
       this.info.innerHTML = this.corners.length === 0
@@ -146,6 +166,7 @@ export class RoadsTool implements Tool {
         <dt>Length</dt><dd>${Math.round(roadLength(r))} m, steepest ${steepest(r).toFixed(1)}°</dd>
         <dt>Lanes</dt><dd>${lanes.filter((l) => l.kind === 'car').length} for cars at ${p.limit} km/h${lanes.some((l) => l.kind === 'bike') ? ', bike lanes' : ''}</dd>
         <dt>On it</dt><dd>${r.crossings.length} crossings, ${r.lights.length} lights</dd>
+        ${(r.spans ?? []).length > 0 ? `<dt>Works</dt><dd>${(r.spans ?? []).map((s) => `${s.kind} ${Math.round((s.to - s.from) * 2)} m`).join(', ')}</dd>` : ''}
         <dt>Joins</dt><dd>${[r.joins.start && 'its start', r.joins.end && 'its end'].filter(Boolean).join(' and ') || 'none'}</dd></dl>
         <div class="actions"><button data-delete title="Delete (Del)">Delete</button></div>`;
     } else this.info.innerHTML = '';
@@ -192,8 +213,61 @@ export class RoadsTool implements Tool {
         }
       },
       this.ground,
-      { start: first.join?.z, end: last !== first ? last.join?.z : undefined }
+      { start: first.join?.z, end: last !== first ? last.join?.z : undefined },
+      this.water
     );
+  }
+
+  /** The Saint-Nazaire bridge, built at once on its own line. */
+  private saintNazaire(): void {
+    const spec = saintNazaireBridge(roadId(), this.origin, this.ground);
+    this.host.edits.addRoad(spec);
+    this.host.changed();
+    this.host.say(`Saint-Nazaire bridge built: ${Math.round(roadLength(spec) / 10) / 100} km, the deck ${Math.round(Math.max(...spec.centre.filter((_, k) => k % 5 === 2)))} m up at the channel.`);
+  }
+
+  /** The junction near a click, if any. */
+  private junctionAt(e: number, n: number): Junction | null {
+    return this.roads.network.junctionNear(e, n, 30);
+  }
+
+  /** Lights on every arm of a junction, or off again: one step to undo. */
+  private toggleJunctionLights(j: Junction): void {
+    const on = !j.arms.some((a) => a.control === 'lights');
+    const changed = new Map<string, RoadSpec>();
+    for (const arm of j.arms) {
+      const road = changed.get(arm.road.id) ?? arm.road;
+      const controls = (road.controls ?? []).filter((c) => Math.abs(c.at - arm.at) >= 12);
+      if (on) controls.push({ at: Math.round(arm.at * 10) / 10, kind: 'lights' });
+      changed.set(road.id, { ...road, controls });
+    }
+    this.host.edits.updateRoads([...changed.values()]);
+    this.host.changed();
+    this.host.say(on ? 'Traffic lights on the junction: roads across each other take turns.' : 'Lights taken off the junction.');
+  }
+
+  /** The arm a click points along, from the junction's middle. */
+  private armAt(j: Junction, e: number, n: number): Arm {
+    const de = e - j.e;
+    const dn = n - j.n;
+    return j.arms.reduce((best, a) => (de * a.ue + dn * a.un > de * best.ue + dn * best.un ? a : best), j.arms[0]!);
+  }
+
+  /** Priority, give way, stop, in turn, for traffic coming in on one arm. */
+  private cyclePriority(j: Junction, arm: Arm): void {
+    if (arm.control === 'lights') {
+      this.host.say('This junction has traffic lights: take them off in Lights mode first.');
+      return;
+    }
+    const order: ControlKind[] = ['none', 'yield', 'stop'];
+    const next = order[(order.indexOf(arm.control) + 1) % order.length]!;
+    const road = arm.road;
+    const controls = (road.controls ?? []).filter((c) => Math.abs(c.at - arm.at) >= 12);
+    controls.push({ at: Math.round(arm.at * 10) / 10, kind: next });
+    this.host.edits.updateRoad({ ...road, controls });
+    void j;
+    this.host.changed();
+    this.host.say(`${profile(road.profile).label}: ${next === 'none' ? 'priority' : next === 'yield' ? 'give way' : 'STOP'} coming in here.`);
   }
 
   private showPreview(force = false): void {
@@ -249,6 +323,20 @@ export class RoadsTool implements Tool {
       this.showPreview(true);
       return;
     }
+    if (this.mode === 'roundabout') {
+      const spec = designRoundabout(roadId(), at.e, at.n, this.roundabout, this.ground);
+      this.host.edits.addRoad(spec);
+      this.roads.showPreview(null);
+      this.host.changed();
+      this.host.say('Roundabout built. Draw roads onto its ring: they give way to it.');
+      return;
+    }
+    const junction = this.junctionAt(at.e, at.n);
+    if (this.mode === 'lights' && junction) return this.toggleJunctionLights(junction);
+    if (this.mode === 'priority') {
+      if (junction) this.cyclePriority(junction, this.armAt(junction, at.e, at.n));
+      return;
+    }
     const on = this.roadAt(at.e, at.n);
     if (this.mode === 'select') this.select(on?.road ?? null);
     else if (on && this.mode === 'crossing') this.toggle('crossings', on.road, on.at);
@@ -268,6 +356,13 @@ export class RoadsTool implements Tool {
     this.cursor = at;
     if (this.mode === 'draw') {
       if (this.corners.length > 0 && moved) this.showPreview();
+      return;
+    }
+    if (this.mode === 'roundabout') {
+      if (at && moved && performance.now() - this.previewAt > 150) {
+        this.previewAt = performance.now();
+        this.roads.showPreview(designRoundabout('preview', at.e, at.n, this.roundabout, this.ground));
+      }
       return;
     }
     this.roads.outline('hover', at ? (this.roadAt(at.e, at.n)?.road ?? null) : null);
@@ -300,6 +395,6 @@ export class RoadsTool implements Tool {
     const k = this.host.keymap;
     return this.mode === 'draw'
       ? '<kbd>Click</kbd> corner · <kbd>Enter</kbd> build · <kbd>Backspace</kbd> undo corner · <kbd>Esc</kbd> cancel'
-      : `<kbd>Click</kbd> a road · <kbd>${k.name('Digit1')}</kbd>–<kbd>${k.name('Digit4')}</kbd> modes`;
+      : `<kbd>Click</kbd> ${this.mode === 'roundabout' ? 'place it' : this.mode === 'priority' ? 'an arm' : 'a road or junction'} · <kbd>${k.name('Digit1')}</kbd>–<kbd>${k.name('Digit6')}</kbd> modes`;
   }
 }

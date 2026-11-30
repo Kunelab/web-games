@@ -45,7 +45,7 @@ export class Driver {
     private readonly dom: HTMLElement,
     world: CarWorld,
     private readonly keys: Keymap,
-    private readonly ground: (x: number, z: number) => number
+    private readonly ground: (x: number, z: number, y?: number) => number
   ) {
     this.car = new Car(world);
     this.model.group.visible = false;
@@ -167,7 +167,7 @@ export class Driver {
     const back = 6.4;
     const height = 2.1 - this.lookPitch * 4;
     const want = this.tmp.set(c.position.x + Math.sin(yaw) * back, c.position.y + height, c.position.z + Math.cos(yaw) * back);
-    want.y = Math.max(want.y, this.ground(want.x, want.z) + 0.6);
+    want.y = Math.max(want.y, this.ground(want.x, want.z, c.position.y + 1) + 0.6);
     this.chase.lerp(want, 1 - Math.exp(-dt * 7));
     cam.position.copy(this.chase);
     const look = this.tmp2.set(c.position.x - Math.sin(yaw) * 2.5, c.position.y + 0.9, c.position.z - Math.cos(yaw) * 2.5);

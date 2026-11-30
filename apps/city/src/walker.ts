@@ -14,7 +14,8 @@ import { createPerson } from './scale.ts';
 
 export interface WalkWorld {
   /** The ground's height (world y) under world x, z. */
-  ground(x: number, z: number): number;
+  /** The ground's height at world x, z; for a point at height `y`, inside a tunnel, its floor. */
+  ground(x: number, z: number, y?: number): number;
   /** The water's surface (world y) over world x, z, or -Infinity where there is none. */
   water(x: number, z: number): number;
   /** Boxes that cannot be walked into: centre and half sizes, world x, z. */
@@ -102,7 +103,7 @@ export class Walker {
     const ahead = Number(k.held('forward')) - Number(k.held('back'));
     const side = Number(k.held('right')) - Number(k.held('left'));
     const water = this.world.water(this.feet.x, this.feet.z);
-    const ground = this.world.ground(this.feet.x, this.feet.z);
+    const ground = this.world.ground(this.feet.x, this.feet.z, this.feet.y + 0.5);
     this.swimming = water - ground > SWIM_DEPTH && this.feet.y < water - SWIM_DEPTH + 0.2;
     const speed = this.swimming ? SWIM : k.held('sprint') ? SPRINT : k.held('run') ? RUN : WALK;
 
@@ -120,7 +121,7 @@ export class Walker {
     if (moved && this.onGround) this.stride += Math.hypot(dx, dz);
 
     // Up and down: swimming holds the head above the water; otherwise gravity and the ground.
-    const under = this.world.ground(this.feet.x, this.feet.z);
+    const under = this.world.ground(this.feet.x, this.feet.z, this.feet.y + 0.5);
     const surface = this.world.water(this.feet.x, this.feet.z);
     if (surface - under > SWIM_DEPTH && this.feet.y <= surface - SWIM_DEPTH + 0.2) {
       this.feet.y += (surface - SWIM_DEPTH - this.feet.y) * Math.min(1, dt * 4);
@@ -148,7 +149,7 @@ export class Walker {
       const back = 4.5;
       const cx = head.x - fx * back * Math.cos(this.pitch);
       const cz = head.z - fz * back * Math.cos(this.pitch);
-      const cy = Math.max(head.y - back * Math.sin(this.pitch) + 0.6, this.world.ground(cx, cz) + 0.5);
+      const cy = Math.max(head.y - back * Math.sin(this.pitch) + 0.6, this.world.ground(cx, cz, head.y) + 0.5);
       this.camera.position.set(cx, cy, cz);
       this.camera.lookAt(head);
     } else {
@@ -176,7 +177,7 @@ export class Walker {
     for (const o of this.world.obstacles()) {
       if (Math.abs(x - o.x) < o.hx + RADIUS && Math.abs(z - o.z) < o.hz + RADIUS) return false;
     }
-    const ground = this.world.ground(x, z);
+    const ground = this.world.ground(x, z, this.feet.y + 0.5);
     const water = this.world.water(x, z);
     const climbing = water - ground > SWIM_DEPTH ? false : ground - this.feet.y > STEP;
     if (climbing && this.onGround) return false;

@@ -15,7 +15,7 @@
  * build grades the same ground whatever the pipeline becomes (scripts/terrain/strokes.ts).
  */
 
-export type ProfileId = 'autoroute3' | 'autoroute' | 'express' | 'bretelle' | 'nationale' | 'departementale' | 'rue' | 'chemin';
+export type ProfileId = 'autoroute3' | 'autoroute' | 'express' | 'bretelle' | 'nationale' | 'departementale' | 'rue' | 'chemin' | 'giratoire' | 'giratoire2';
 export type MedianKind = 'none' | 'paint' | 'metal' | 'concrete';
 
 export interface Profile {
@@ -39,6 +39,8 @@ export interface Profile {
   oneWay?: boolean;
   /** The speed limit, km/h (French rules). */
   limit: number;
+  /** A roundabout's ring: not offered to draw. */
+  ring?: boolean;
   /** Dashes between lanes, metres on and off; the edge lines' (null: continuous). */
   dash: [number, number];
   edgeDash: [number, number] | null;
@@ -63,6 +65,8 @@ export const PROFILES: Profile[] = [
   { id: 'nationale', label: 'Route nationale', hint: 'One lane each way, paved shoulders', lanes: 1, lane: 3.5, shoulder: 1.75, inner: 0, median: 0, verge: 1.5, dash: [3, 10], edgeDash: [3, 1.33], line: 0.18, edge: 0.18, radius: 150, speed: 80, limit: 80, maxSlope: 5, barriers: false, medianKind: 'none' },
   { id: 'departementale', label: 'Départementale', hint: 'A country road, one lane each way', lanes: 1, lane: 3, shoulder: 0.5, inner: 0, median: 0, verge: 1.5, dash: [3, 10], edgeDash: [3, 1.33], line: 0.12, edge: 0.12, radius: 60, speed: 70, limit: 80, maxSlope: 8, barriers: false, medianKind: 'none' },
   { id: 'rue', label: 'Rue', hint: 'A town street with pavements', lanes: 1, lane: 3, shoulder: 0.25, inner: 0, median: 0, verge: 2.5, pavement: true, dash: [1.5, 5], edgeDash: null, line: 0.1, edge: 0, radius: 12, speed: 50, limit: 50, maxSlope: 8, barriers: false, medianKind: 'none' },
+  { id: 'giratoire', label: 'Giratoire', hint: 'A roundabout ring, one lane, turning anticlockwise', lanes: 1, lane: 7, shoulder: 0, inner: 0, median: 0, verge: 1.5, oneWay: true, ring: true, dash: [3, 3.5], edgeDash: null, line: 0.15, edge: 0.15, radius: 0, speed: 30, limit: 30, maxSlope: 3, barriers: false, medianKind: 'none' },
+  { id: 'giratoire2', label: 'Giratoire 2 voies', hint: 'A large roundabout ring, two lanes', lanes: 2, lane: 4.5, shoulder: 0, inner: 0, median: 0, verge: 1.5, oneWay: true, ring: true, dash: [3, 3.5], edgeDash: null, line: 0.15, edge: 0.15, radius: 0, speed: 40, limit: 50, maxSlope: 3, barriers: false, medianKind: 'none' },
   { id: 'chemin', label: 'Chemin', hint: 'A single-lane gravel track', lanes: 1, lane: 3.5, shoulder: 0, inner: 0, median: 0, verge: 1, gravel: true, oneLane: true, dash: [0, 0], edgeDash: null, line: 0, edge: 0, radius: 10, speed: 40, limit: 30, maxSlope: 13, barriers: false, medianKind: 'none' }
 ];
 
@@ -103,7 +107,35 @@ export interface RoadSpec {
   lights: number[];
   /** The roads its ends were joined onto, and where along them. */
   joins: { start?: { road: string; at: number }; end?: { road: string; at: number } };
+  /** Bridges and tunnels allowed where its grades leave it high over the land or deep under it. */
+  structures?: boolean;
+  /** Its bridges and tunnels, by centre point index (inclusive). */
+  spans?: Span[];
+  /** A cable-stayed bridge: its pylons (metres along) and their masts' height over the deck. */
+  bridge?: { pylons: number[]; mast: number };
+  /** A roundabout: its middle and the ring's centre-line radius. */
+  ring?: { e: number; n: number; radius: number };
+  /** Who gives way where it meets other roads (metres along): give way, stop or traffic lights. */
+  controls?: Control[];
 }
+
+export interface Span {
+  from: number;
+  to: number;
+  kind: 'bridge' | 'tunnel';
+}
+
+export type ControlKind = 'none' | 'yield' | 'stop' | 'lights';
+
+export interface Control {
+  at: number;
+  kind: ControlKind;
+}
+
+/** Clearance over water a bridge keeps, and how high or deep a road must be for a bridge or a tunnel, metres. */
+const CLEARANCE = 7;
+const BRIDGE_OVER = 6;
+const TUNNEL_UNDER = 9;
 
 export const CENTRE = 5;
 
@@ -351,7 +383,9 @@ function pin(z: number[], start?: number, end?: number): number[] {
 export function designRoad(
   base: Omit<RoadSpec, 'centre' | 'crossings' | 'lights'> & Partial<Pick<RoadSpec, 'crossings' | 'lights'>>,
   ground: (e: number, n: number) => number,
-  join: { start?: number; end?: number } = {}
+  join: { start?: number; end?: number } = {},
+  /** The water's surface (or -Infinity): a bridge keeps clear of it. */
+  water: (e: number, n: number) => number = () => Number.NEGATIVE_INFINITY
 ): RoadSpec {
   const p = profile(base.profile);
   const lay = layout(base);
@@ -368,7 +402,11 @@ export function designRoad(
     const across = [-lay.paved, -lay.paved / 2, 0, lay.paved / 2, lay.paved].map((d) => ground(pt.e + nn.x * d, pt.n + nn.y * d));
     return across.reduce((s, v) => s + v, 0) / across.length;
   });
-  const z = gradeLine(land, base.maxSlope, base.stunt, join.start, join.end);
+  // With bridges allowed, water counts as land CLEARANCE above its surface: the grades carry the road over it.
+  const structures = base.structures !== false && !base.stunt;
+  const wet = plan.map((pt) => water(pt.e, pt.n));
+  const z = gradeLine(structures ? land.map((h, k) => Math.max(h, wet[k]! + CLEARANCE)) : land, base.maxSlope, base.stunt, join.start, join.end);
+  const spans = structures ? findSpans(plan, normals, lay.paved, z, ground, wet) : [];
   const maxBank = rad(base.stunt ? STUNT_BANK : BANK);
   const v = ((base.stunt ? 120 : p.speed) / 3.6) ** 2;
   const bank = boxBlur(plan.map((pt) => -Math.sign(pt.curvature) * Math.min(Math.atan((v * Math.abs(pt.curvature)) / 9.81), maxBank)), Math.round(10 / STEP), 2);
@@ -384,7 +422,113 @@ export function designRoad(
     }
     centre.push(round(pt.e), round(pt.n), round(z[k]!), Math.round(bank[k]! * 1e4) / 1e4, Math.round(Math.min(reach, 30) * 10) / 10);
   });
-  return { crossings: [], lights: [], ...base, centre };
+  return { crossings: [], lights: [], ...base, centre, ...(spans.length > 0 ? { spans } : {}) };
+}
+
+/**
+ * Bridges where the road stands BRIDGE_OVER m above the land under it or crosses water, tunnels
+ * where it runs TUNNEL_UNDER m under it; runs closer than 10 m merged, bridges under 16 m and
+ * tunnels under 30 m left as embankments and cuttings.
+ */
+function findSpans(plan: { e: number; n: number }[], normals: { x: number; y: number }[], paved: number, z: number[], ground: (e: number, n: number) => number, wet: number[]): Span[] {
+  const kinds = plan.map((pt, k): Span['kind'] | null => {
+    const nn = normals[k]!;
+    const across = [-paved, 0, paved].map((d) => ground(pt.e + nn.x * d, pt.n + nn.y * d));
+    if (z[k]! - Math.min(...across) > BRIDGE_OVER || wet[k]! > Math.min(...across) + 0.3) return 'bridge';
+    if (Math.max(...across) - z[k]! > TUNNEL_UNDER) return 'tunnel';
+    return null;
+  });
+  const spans: Span[] = [];
+  for (let k = 0; k < kinds.length; k++) {
+    const kind = kinds[k];
+    if (!kind) continue;
+    const last = spans[spans.length - 1];
+    if (last && last.kind === kind && k - last.to <= 10 / STEP) last.to = k;
+    else spans.push({ from: k, to: k, kind });
+  }
+  return spans
+    .filter((s) => (s.to - s.from) * STEP >= (s.kind === 'bridge' ? 16 : 30))
+    .map((s) => (s.kind === 'bridge' ? { ...s, from: Math.max(s.from - 1, 0), to: Math.min(s.to + 1, plan.length - 1) } : s));
+}
+
+/** The span (bridge or tunnel) a centre point lies on, if any. */
+export function spanAt(spec: RoadSpec, k: number): Span | undefined {
+  return spec.spans?.find((s) => k >= s.from && k <= s.to);
+}
+
+/**
+ * A roundabout: a ring turning anticlockwise (as in France) round (e, n), its outer edge at
+ * `outer` metres, two lanes from 24 m; level, at the land's height under it.
+ */
+export function designRoundabout(id: string, e: number, n: number, outer: number, ground: (e: number, n: number) => number): RoadSpec {
+  const id2: ProfileId = outer >= 24 ? 'giratoire2' : 'giratoire';
+  const lay = layout({ profile: id2, barriers: false, median: 'none' });
+  const radius = Math.max(outer - lay.half, lay.half + 3);
+  const count = Math.max(24, Math.ceil((2 * Math.PI * radius) / STEP));
+  const heights: number[] = [];
+  for (let k = 0; k < 16; k++) {
+    const a = (k / 16) * 2 * Math.PI;
+    for (const r of [radius - lay.paved, radius, radius + lay.paved]) heights.push(ground(e + Math.cos(a) * r, n + Math.sin(a) * r));
+  }
+  heights.sort((a, b) => a - b);
+  const z = heights[Math.floor(heights.length / 2)]!;
+  const centre: number[] = [];
+  for (let k = 0; k <= count; k++) {
+    const a = ((k % count) / count) * 2 * Math.PI;
+    const pe = e + Math.cos(a) * radius;
+    const pn = n + Math.sin(a) * radius;
+    const reach = Math.min(3 + 1.5 * Math.abs(ground(e + Math.cos(a) * (radius + lay.half + 3), n + Math.sin(a) * (radius + lay.half + 3)) - (z - DECK)), 30);
+    centre.push(round(pe), round(pn), round(z), 0, Math.round(reach * 10) / 10);
+  }
+  return { id, profile: id2, barriers: false, median: 'none', bike: false, stunt: false, maxSlope: 3, corners: [round(e), round(n)], joins: {}, centre, crossings: [], lights: [], ring: { e: round(e), n: round(n), radius: round(radius) } };
+}
+
+/**
+ * The Saint-Nazaire bridge, on its own line (IGN BD TOPO's D213, Lambert-93) but bigger than the
+ * real one: a dual carriageway with bike lanes, its deck 80 m over the water at the channel
+ * (61 m in life), a cable-stayed main span of 600 m (404 m) between two inverted-Y pylons whose
+ * masts rise 95 m over the deck, approach viaducts on piers, ramps at 5% or less.
+ */
+export const SAINT_NAZAIRE_BRIDGE = [
+  308976.4, 6701374.0, 309058.0, 6700992.7, 309076.9, 6700915.9, 309110.3, 6700796.2, 309174.9, 6700603.0, 309251.4, 6700414.5, 309287.1, 6700337.6,
+  309650.7, 6699587.5, 309723.3, 6699413.4, 309788.8, 6699230.5, 309826.6, 6699101.1, 309849.8, 6699011.5, 309892.2, 6698810.3, 309910.8, 6698693.6,
+  309980.7, 6698194.5
+];
+
+export function saintNazaireBridge(id: string, origin: { x: number; y: number }, ground: (e: number, n: number) => number): RoadSpec {
+  const corners = SAINT_NAZAIRE_BRIDGE.map((v, k) => round(v - (k % 2 === 0 ? origin.x : origin.y)));
+  const base = { id, profile: 'express' as const, barriers: true, median: 'concrete' as const, bike: true, stunt: false, maxSlope: 3, corners, joins: {} };
+  const plan = alignment(corners, 600);
+  const length = (plan.length - 1) * STEP;
+  // The main span over the channel: the deepest water along the straight in the middle.
+  let deepest = Math.floor(plan.length / 2);
+  for (let k = Math.floor(plan.length * 0.3); k < plan.length * 0.7; k++) if (ground(plan[k]!.e, plan[k]!.n) < ground(plan[deepest]!.e, plan[deepest]!.n)) deepest = k;
+  const middle = deepest * STEP;
+  const pylons = [middle - 300, middle + 300];
+  const top = 80;
+  const startZ = ground(plan[0]!.e, plan[0]!.n) + 0.5;
+  const endZ = ground(plan[plan.length - 1]!.e, plan[plan.length - 1]!.n) + 0.5;
+  // Ramps just steep enough (3–6%) to be at the top 150 m before the pylons, level over the main
+  // span; the crests and the feet rounded.
+  const grade = Math.min(Math.max((top - startZ) / Math.max(pylons[0]! - 150, 1), (top - endZ) / Math.max(length - pylons[1]! - 150, 1), 0.03), 0.06);
+  const z = plan.map((_, k) => {
+    const s = k * STEP;
+    return Math.min(startZ + grade * s, endZ + grade * (length - s), top);
+  });
+  const smooth = boxBlur(z, Math.round(40 / STEP), 3).map((v, k) => (k < 30 || k > plan.length - 31 ? z[k]! : Math.min(v, top)));
+  const centre: number[] = [];
+  plan.forEach((pt, k) => centre.push(round(pt.e), round(pt.n), round(smooth[k]!), 0, 4));
+  const lay = layout(base);
+  const normals = plan.map((pt, k) => {
+    const a = plan[Math.max(k - 1, 0)]!;
+    const b = plan[Math.min(k + 1, plan.length - 1)]!;
+    const len = Math.hypot(b.e - a.e, b.n - a.n) || 1;
+    return { x: -(b.n - a.n) / len, y: (b.e - a.e) / len };
+  });
+  const spans = findSpans(plan, normals, lay.paved, smooth, ground, plan.map(() => Number.NEGATIVE_INFINITY));
+  // One bridge from the first span to the last: the whole crossing.
+  const bridge: Span[] = spans.length > 0 ? [{ from: spans[0]!.from, to: spans[spans.length - 1]!.to, kind: 'bridge' }] : [];
+  return { ...base, centre, crossings: [], lights: [], structures: true, spans: bridge, bridge: { pylons, mast: 95 } };
 }
 
 const round = (v: number) => Math.round(v * 100) / 100;
@@ -408,6 +552,9 @@ export function gradeRoad(spec: RoadSpec, size: number, visit: (i: number, j: nu
   if (count < 2) return;
   const best = new Map<number, { d: number; target: number; weight: number }>();
   for (let k = 0; k + 1 < count; k++) {
+    // Under a bridge and over a tunnel the land stays as it is.
+    const span = spanAt(spec, k);
+    if (span && k + 1 <= span.to) continue;
     const a = centreAt(spec, k);
     const b = centreAt(spec, k + 1);
     const len = Math.hypot(b.e - a.e, b.n - a.n);
@@ -492,7 +639,8 @@ export function moveRoad(spec: RoadSpec, de: number, dn: number): RoadSpec {
   return {
     ...spec,
     corners: spec.corners.map((v, k) => v + (k % 2 === 0 ? de : dn)),
-    centre: spec.centre.map((v, k) => v + (k % CENTRE === 0 ? de : k % CENTRE === 1 ? dn : 0))
+    centre: spec.centre.map((v, k) => v + (k % CENTRE === 0 ? de : k % CENTRE === 1 ? dn : 0)),
+    ...(spec.ring ? { ring: { ...spec.ring, e: spec.ring.e + de, n: spec.ring.n + dn } } : {})
   };
 }
 

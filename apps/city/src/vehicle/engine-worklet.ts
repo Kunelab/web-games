@@ -13,6 +13,11 @@
  * the revs) and come out through the silencer (a low-pass that opens with the load). Under load
  * the intake adds a breathy roar. All fixed in hertz: only the firing rate follows the revs, as in
  * a real engine, so it never turns into a buzz.
+ *
+ * And it is a machine, not a tone: combustion varies a lot from one firing to the next at idle
+ * (now and then one is weak) and less under load; the idle wanders a few rpm; each pulse has a
+ * sharp edge and a reflected bark; the exhaust is not linear, so loud pulses come out coarser; a
+ * three-cylinder rocks once a turn, a throb under the note; the valves clatter on every firing.
  */
 
 // The AudioWorklet global scope, which the DOM types leave out.
@@ -24,8 +29,8 @@ declare class AudioWorkletProcessor {
 
 const CYLINDERS = 3;
 /** Each cylinder's strength and timing (fraction of the firing interval): never quite equal. */
-const STRENGTH = [1, 0.84, 0.93];
-const TIMING = [0, 0.035, -0.02];
+const STRENGTH = [1, 0.8, 0.9];
+const TIMING = [0, 0.045, -0.03];
 /** The exhaust: the pipe's round trip, its echo, the silencer. */
 const PIPE = 0.0084;
 const ECHO = 0.42;
@@ -95,8 +100,14 @@ class EngineProcessor extends AudioWorkletProcessor {
   /** The silencer: two stages, steep, so what comes out is the pulses' low thud, not their edges. */
   private readonly silencer = [new Biquad(), new Biquad()];
   private readonly intake = new Biquad();
+  private readonly valves = new Biquad();
   /** The turbulence's own softening: combustion roars, it does not hiss. */
   private hiss = 0;
+  /** The crank's angle (turns), for the once-a-turn rock; the idle's slow wander; the valves' click. */
+  private crank = 0;
+  private wander = 0;
+  private wanderTo = 0;
+  private click = 0;
   private dc = 0;
   private smooth = { rpm: 850, load: 0 };
   /** A cheap noise source, the same every run. */
@@ -113,11 +124,18 @@ class EngineProcessor extends AudioWorkletProcessor {
     const s = this.smooth;
     s.rpm += (parameters.rpm![0]! - s.rpm) * 0.5;
     s.load += (parameters.load![0]! - s.load) * 0.3;
-    const rps = Math.max(s.rpm, 1) / 60;
+    // At idle the governor never quite holds the revs: a slow wander of a few rpm.
+    if (this.noise() > 0.97) this.wanderTo = this.noise() * 18;
+    this.wander += (this.wanderTo - this.wander) * 0.02;
+    const idle = Math.max(0, 1 - (s.rpm - 850) / 1500);
+    const rps = Math.max(s.rpm + this.wander * idle, 1) / 60;
     const load = s.load;
+    // How rough the combustion is: most at idle and off the throttle, least pulling hard.
+    const rough = 0.1 + 0.12 * idle + 0.06 * (1 - load);
     // The silencer opens with the load and a little with the revs; the intake roars higher with the revs.
     for (const f of this.silencer) f.set('low', 170 + 380 * load + rps * 2, 0.7);
     this.intake.set('band', 320 + rps * 4, 1.2);
+    this.valves.set('band', 2600, 2.5);
     const interval = (2 / CYLINDERS / rps) * sampleRate;
     const loudness = (0.6 + 0.4 * load) * (0.7 + 0.3 * Math.min(rps / 110, 1));
 
@@ -126,8 +144,11 @@ class EngineProcessor extends AudioWorkletProcessor {
         const c = this.cylinder;
         this.cylinder = (c + 1) % CYLINDERS;
         const next = (this.cylinder + CYLINDERS - 1) % CYLINDERS;
-        this.untilFire += interval * (1 + TIMING[this.cylinder]! - TIMING[next]! + this.noise() * 0.012);
-        this.pulses.push({ t: 0, amp: STRENGTH[c]! * (1 + this.noise() * 0.08) * (0.55 + 0.45 * load), rise: 0.0016 + 0.0008 * (1 - load), hiss: 0.08 + 0.17 * load });
+        this.untilFire += interval * (1 + TIMING[this.cylinder]! - TIMING[next]! + this.noise() * rough * 0.2);
+        // Now and then, at idle, a firing burns weakly.
+        const weak = idle > 0.5 && this.noise() > 0.94 ? 0.45 : 1;
+        this.pulses.push({ t: 0, amp: STRENGTH[c]! * weak * (1 + this.noise() * rough * 1.6) * (0.55 + 0.45 * load), rise: 0.0009 + 0.0006 * (1 - load), hiss: 0.1 + 0.2 * load });
+        this.click = 1;
         if (this.pulses.length > 6) this.pulses.shift();
       }
       // The pressure pulses in the pipe now, and their envelope for the intake.
@@ -137,7 +158,8 @@ class EngineProcessor extends AudioWorkletProcessor {
       this.hiss += (this.noise() - this.hiss) * 0.12;
       for (const p of this.pulses) {
         const u = p.t / p.rise;
-        const shape = u * Math.exp(1 - u);
+        // The blowdown's sharp push, then the pipe's pull back after it: a bark, not a puff.
+        const shape = u * Math.exp(1 - u) - 0.35 * Math.max(0, u - 2.2) * Math.exp(2.2 - u + 1) * 0.5;
         x += p.amp * shape * (1 - p.hiss + p.hiss * this.hiss * 3);
         envelope += p.amp * Math.exp(-p.t / 0.004);
         p.t += dt;
@@ -149,7 +171,15 @@ class EngineProcessor extends AudioWorkletProcessor {
       const y = x + ECHO * this.loop;
       this.pipe[this.at] = -y * 0.9;
       this.at = (this.at + 1) % this.pipe.length;
-      let v = this.silencer[1]!.run(this.silencer[0]!.run(y)) * 1.4 + this.intake.run(this.hiss * envelope) * 0.12 * load;
+      // The exhaust is not linear: loud pulses come out coarser than soft ones, more on one side.
+      const coarse = y > 0 ? Math.tanh(y * 1.8) / 1.8 : y * 0.85;
+      let v = this.silencer[1]!.run(this.silencer[0]!.run(coarse)) * 1.5 + this.intake.run(this.hiss * envelope) * 0.14 * load;
+      // A three-cylinder rocks end to end once a turn: a throb under the note.
+      this.crank += rps / sampleRate;
+      v += Math.sin(this.crank * 2 * Math.PI) * 0.06 * (0.6 + 0.4 * load);
+      // The valves: a short tick on every firing, brighter and louder with the revs.
+      this.click *= 0.985;
+      v += this.valves.run(this.noise() * this.click) * (0.012 + 0.03 * Math.min(rps / 110, 1));
       // No drift, and a soft limit, like a speaker rather than a clipper.
       this.dc += (v - this.dc) * 0.002;
       v -= this.dc;

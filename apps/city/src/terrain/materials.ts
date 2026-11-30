@@ -84,7 +84,11 @@ export function createTerrainMaterial(
       ...debug,
       ...shadow,
       ...env,
-      uGrid: { value: 32 }
+      uGrid: { value: 32 },
+      // Tunnel portals (roads.ts): the hillside opened down to the road, in boxes along the tunnel.
+      uHoleA: { value: Array.from({ length: 24 }, () => new THREE.Vector4()) },
+      uHoleB: { value: Array.from({ length: 24 }, () => new THREE.Vector4()) },
+      uHoleCount: { value: 0 }
     },
     vertexShader: /* glsl */ `
       #include <common>
@@ -145,6 +149,9 @@ export function createTerrainMaterial(
       uniform float uLodTint;
       uniform float uPatchTint;
       uniform vec4 uBrush;
+      uniform vec4 uHoleA[24];
+      uniform vec4 uHoleB[24];
+      uniform int uHoleCount;
       varying vec2 vArea;
       varying vec3 vNormalW;
       varying float vDepth;
@@ -174,6 +181,14 @@ export function createTerrainMaterial(
         #include <logdepthbuf_fragment>
         // The map is the disc inside the stored square.
         if (length(vArea - vec2(uHalf)) > uHalf) discard;
+        // A tunnel's portal: the hill opened over its first metres, down to the road.
+        for (int k = 0; k < 24; k++) {
+          if (k >= uHoleCount) break;
+          vec2 d = vArea - uHoleA[k].xy;
+          float along = dot(d, uHoleA[k].zw);
+          float across = dot(d, vec2(-uHoleA[k].w, uHoleA[k].z));
+          if (abs(along) < uHoleB[k].x && abs(across) < uHoleB[k].y && vHeight > uHoleB[k].z) discard;
+        }
         vec3 n = normalize(vNormalW);
         float slope = 1.0 - n.y;
         // Painted by hand: the nearest metre's surface, looked up a little off the pixel so its

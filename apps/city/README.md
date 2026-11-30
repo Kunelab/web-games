@@ -98,21 +98,49 @@ motorway speed).
   rule: up to 35°, curves banked up to 40°. Click a road to put a pedestrian crossing or traffic
   lights on it (with stop lines; the lights cycle green 30 s, amber 3 s, and roads crossing at
   right angles take turns). A road started or ended on another is joined to it, at its height.
+  - *Junctions* (`src/terrain/junctions.ts`): wherever a road ends on another or two cross at the
+    same level, the junction is paved over them with rounded corners, their lines and barriers
+    opened through it. The better road keeps priority; the other gives way (dashed line, painted
+    triangle, Cédez le passage sign), or stops (STOP line, sign and lettering) as set in Priority
+    mode; Lights mode puts traffic lights on every arm, roads across each other taking turns, with
+    pedestrian lights at a crossing beside them (green while the cars are red). Lane arrows show
+    the turns each arm offers.
+  - *Roundabouts* (Rond-point mode): a ring turning anticlockwise round a raised island with its
+    paved apron, one lane or two from 24 m; roads drawn onto it give way at a flared entry, with
+    the roundabout sign ahead.
+  - *Signs and markings*: speed limits after each start (130, 110, 90, 80, 50, 30 by type), the
+    crossing sign, bike symbols on bike lanes.
+  - *Bridges and tunnels*: where the grades leave a road 6 m over the land or crossing water (7 m
+    clear of the highest tide), it becomes a bridge on a girder and piers, with parapets; where
+    they leave it 9 m under a hill, a tunnel: a lit tube, a head wall over each portal, the
+    hillside opened there; the ground is left alone under and over them, and the walker and the
+    car stay inside (a point under a tunnel's ceiling stands on its floor). The **Saint-Nazaire
+    bridge** button builds the bridge on its own line (IGN's D213), bigger than the real one: a
+    dual carriageway with bike lanes, the deck 80 m over the channel (61 m in life), a 600 m
+    cable-stayed main span (404 m) between inverted-Y pylons with fans of stays, approach
+    viaducts on piers.
   For whoever moves on them, `src/terrain/road-network.ts` says which lane a point is in, which
-  way it runs and its speed limit, the light ahead and what it shows, and where roads meet.
-  IGN's roads are no longer drawn (the build still levels the ground under them).
+  way it runs and its speed limit, the light ahead and what it shows, the junctions with their
+  arms and who gives way, stops or waits at each. IGN's roads are no longer drawn (the build
+  still levels the ground under them).
 - **Driving** (E, or Go → Drive): a car in the nearest lane of a road within 1.5 km of the
   view's pivot, facing the way it runs (else on dry ground), or beside you when walking (E again
   to get in or out). W/Z throttle, S brake and, held when stopped, reverse; A/D (Q/D) steer,
   Space handbrake, V the driver's seat or the chase camera, F the map. A gamepad works too
   (stick, triggers, A for the handbrake). It grips by what it drives on: a road's tarmac,
-  shoulder or verge, painted ground, the ground's class; and stops against barriers.
+  shoulder or verge, painted ground, the ground's class; and stops against barriers. The
+  automatic box shifts on the road speed (a spinning or airborne wheel no longer shifts it up and
+  straight back down), shifts down only into a gear that lands well under the next shift up,
+  holds a gear 0.8 s, and kicks down when floored below 4,500 rpm.
 - **The engine heard** (`src/vehicle/engine-worklet.ts`): a small petrol three-cylinder, like a
   1.0 litre Yaris's, made pulse by pulse in an AudioWorklet: a firing every 240° of crank, each a
   pressure pulse with its cylinder's own strength and timing and a little chance in it, ringing
   in the exhaust pipe and out through the silencer, which opens with the load; the intake
   breathes under load. Only the firing rate follows the revs, the resonances stay put, so it
-  thuds rather than buzzes. The tyres squeal when they slide.
+  thuds rather than buzzes. And it is rough as a small engine is: combustion varies from firing
+  to firing (most at idle, where one now and then burns weak), the idle wanders, each pulse
+  barks, the three-cylinder throbs once a turn and its valves tick. The tyres squeal when they
+  slide.
 - **Shadows** of what moves: the character and the car cast the sun's shadow on the ground, the
   quays and the decks, redrawn every frame around them.
 - **Walking** (F): first person on the ground, or from behind the character (V). Click to take
@@ -295,9 +323,10 @@ the Shom tide gauge in the harbour every 10 minutes, put on IGN69 with the gauge
   panel and `tools/` the tools (`sculpt.ts`, `surface.ts`, `quays.ts`, `roads.ts`); `roads.ts`
   draws the roads; `walls.ts` the quays; `stand.ts` what stands on the ground and can be stood
   on; `minimap.ts`; `sky/` the weather and the sky.
-- `src/terrain/` also: `road-design.ts` (profiles, layout, plan, grades, grading),
+- `src/terrain/` also: `road-design.ts` (profiles, layout, plan, grades, bridges and tunnels,
+  roundabouts, the Saint-Nazaire bridge, grading), `junctions.ts` (where roads meet),
   `road-network.ts` (lanes, lights, junctions), `wall-edits.ts` (quay fixes), `surface.ts` and
-  `surface-format.ts` (painted ground).
+  `surface-format.ts` (painted ground); `src/road-signs.ts` draws the signs and painted symbols.
 - `scripts/setup.mjs`: everything from a fresh clone in one command.
 - `scripts/dev/`: checks to run by hand: `car-test.ts` (the car on flat ground: 0–100 km/h,
   braking, cornering), `same-build.ts <dir>` (a build's files against a reference copy).
@@ -306,8 +335,11 @@ the Shom tide gauge in the harbour every 10 minutes, put on IGN69 with the gauge
 
 - Where IGN has no quay line, or the drop is under 1.2 m, a vertical edge still comes out as a
   slope; the 8 m ground classes show as steps of colour on the mudflats.
-- Roads built by hand overlap where they meet (no junction geometry yet), and there are no
-  bridges or tunnels: a road follows the graded ground, so the car cannot cross the estuary.
+- A junction is plain paving inside (no lines through it), and the network has no lane-to-lane
+  paths across junctions yet; interchanges are drawn by hand, slip road by slip road. A
+  roundabout entry takes one road. Tunnels come only where a road runs 9 m under the ground: in
+  this flat country, set its steepest grade low. The terrain is opened at the portals but not
+  shaded inside tunnels' approaches. Sign backs are square.
 - A quay drawn by hand stands on the ground as it is until the next build squares the ground
   against it and decks it.
 - The car's collisions are its corners and bumpers against the ground, walls and the scale

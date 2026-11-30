@@ -20,6 +20,7 @@ import { COVER_HOURS } from './sky/clouds.ts';
 import { SHADOW_LAYER, SunShadow } from './sun-shadow.ts';
 import { Roads } from './roads.ts';
 import { surfaceType } from './terrain/surface.ts';
+import { HAT } from './terrain/site.ts';
 import { QuaysTool } from './tools/quays.ts';
 import { RoadsTool } from './tools/roads.ts';
 import { SculptTool } from './tools/sculpt.ts';
@@ -186,7 +187,11 @@ async function main(): Promise<void> {
   const walls = wallLayer.group;
   const wallGround = wallLayer.ground;
   scene.add(walls);
-  const roadLayer = new Roads(half, shadow.uniforms);
+  const roadLayer = new Roads(half, shadow.uniforms, terrain);
+  // The terrain opens at tunnel portals: the road layer keeps the holes up to date.
+  terrainMaterial.uniforms.uHoleA!.value = roadLayer.holes.a;
+  terrainMaterial.uniforms.uHoleB!.value = roadLayer.holes.b;
+  terrainMaterial.uniforms.uHoleCount = roadLayer.holes.count;
   roadLayer.set(edits.roads);
   scene.add(roadLayer.group);
 
@@ -204,7 +209,16 @@ async function main(): Promise<void> {
   const world = (e: number, n: number, y: number) => new THREE.Vector3(e - half, y, half - n);
   /** Ground height in world units (relief applied) at area coordinates, and under a world x, z. */
   const groundAt: Ground = (e, n) => Math.max(sampler.height(e, n, layers), wallGround.at(e, n), roadLayer.ground.at(e, n)) * look.uRelief.value;
-  const groundAtWorld = (x: number, z: number) => groundAt(x + half, half - z);
+  /**
+   * The ground at world x, z; for a point at height y over a tunnel's floor and under its ceiling
+   * (6 m up: tunnels only run 9 m or more under the hill), that floor.
+   */
+  const groundAtWorld = (x: number, z: number, y?: number) => {
+    const top = groundAt(x + half, half - z);
+    if (y === undefined) return top;
+    const floor = roadLayer.tunnels.at(x + half, half - z) * look.uRelief.value;
+    return Number.isFinite(floor) && y < floor + 6 * look.uRelief.value && y > floor - 3 ? floor : top;
+  };
 
   const scale = new ScaleModels(half, renderer.capabilities.getMaxAnisotropy(), data.header.origin);
   scene.add(scale.group);
@@ -350,7 +364,7 @@ async function main(): Promise<void> {
     renderer.domElement,
     EDITS_SAVE_URL,
     keymap,
-    (host) => [new SculptTool(host), new SurfaceTool(host), new QuaysTool(host, wallLayer, terrain), new RoadsTool(host, roadLayer, terrain)]
+    (host) => [new SculptTool(host), new SurfaceTool(host), new QuaysTool(host, wallLayer, terrain), new RoadsTool(host, roadLayer, terrain, (e, n) => sampler.waterLevel(e, n, HAT), data.header.origin)]
   );
   const lastKey = new THREE.Vector3();
   const shadowBox = new THREE.Box3();
@@ -380,7 +394,7 @@ async function main(): Promise<void> {
 
   // Walking: the walker stands where the map view's pivot is, facing the way the view looks.
   const walker = new Walker(camera, renderer.domElement, {
-    ground: (x, z) => groundAtWorld(x, z),
+    ground: (x, z, y) => groundAtWorld(x, z, y),
     water: (x, z) => {
       const e = x + half;
       const n = half - z;
@@ -435,7 +449,7 @@ async function main(): Promise<void> {
     const p = driver.car.position;
     return { x: p.x, z: p.z, hx: c * 0.9 + s * 2.2, hz: s * 0.9 + c * 2.2 };
   };
-  if (import.meta.env.DEV) Object.assign((window as unknown as { city: object }).city, { driver, roads: roadLayer, walls: wallLayer, edits, editor });
+  if (import.meta.env.DEV) Object.assign((window as unknown as { city: object }).city, { driver, roads: roadLayer, walls: wallLayer, edits, editor, sampler, half, groundAtWorld });
   if (import.meta.env.DEV) Object.assign((window as unknown as { city: object }).city, { walker });
   const modes = new Modes({
     camera,

@@ -359,8 +359,14 @@ export class TerrainEdits {
 
   /** A road changed in place (its crossings, its lights), as one step to undo. */
   updateRoad(spec: RoadSpec): void {
+    this.updateRoads([spec]);
+  }
+
+  /** Roads changed in place together (a junction's lights on all its roads), as one step to undo. */
+  updateRoads(specs: RoadSpec[]): void {
     this.pushUndo({ tiles: new Map(), strokes: this.strokes, walls: this.walls, roads: this.roads });
-    this.roads = this.roads.map((r) => (r.id === spec.id ? spec : r));
+    const byId = new Map(specs.map((r) => [r.id, r]));
+    this.roads = this.roads.map((r) => byId.get(r.id) ?? r);
     this.version++;
   }
 

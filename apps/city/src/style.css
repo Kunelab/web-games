@@ -787,3 +787,7 @@ input[type='checkbox'] {
     height: 130px;
   }
 }
+
+#editor .choices:has(> :nth-child(6)) {
+  grid-template-columns: repeat(3, 1fr);
+}

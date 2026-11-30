@@ -1,8 +1,10 @@
 /**
  * The roads as a network, for whoever moves on them (the car, NPCs later), with no drawing in it:
  * where a point is on which road and in which lane, which way that lane runs and how fast it may,
- * the traffic light ahead and what it shows, the crossings, and which roads meet where.
+ * the traffic light ahead and what it shows, the crossings, and the junctions (junctions.ts):
+ * their arms, who gives way, stops or waits at lights, and what each arm's light shows.
  */
+import { type Arm, findJunctions, type Junction } from './junctions.ts';
 import { centreAt, centreCount, type Lane, layout, type Layout, lightPhase, type RoadSpec, type Signal, signalState, STEP } from './road-design.ts';
 
 export interface Located {
@@ -19,13 +21,7 @@ export interface Located {
   outside: number;
 }
 
-export interface Junction {
-  /** The road whose end was joined, which end, and the road it joins and where along it. */
-  road: string;
-  end: 'start' | 'end';
-  onto: string;
-  at: number;
-}
+export type { Arm, Junction } from './junctions.ts';
 
 const CELL = 32;
 
@@ -34,6 +30,8 @@ export class RoadNetwork {
   private readonly layouts = new Map<string, Layout>();
   /** Per centre segment: road index and segment index. */
   private readonly segs: [number, number][] = [];
+  /** Where roads meet. */
+  readonly junctionList: Junction[];
 
   constructor(readonly roads: readonly RoadSpec[]) {
     roads.forEach((road, r) => {
@@ -55,6 +53,7 @@ export class RoadNetwork {
         }
       }
     });
+    this.junctionList = findJunctions(roads);
   }
 
   layout(road: RoadSpec): Layout {
@@ -131,13 +130,21 @@ export class RoadNetwork {
     return signalState(lightPhase(road, at), seconds);
   }
 
-  /** Where roads meet: every joined end. */
+  /** Where roads meet: joined ends, crossings at the same level, roundabouts. */
   junctions(): Junction[] {
-    const out: Junction[] = [];
-    for (const road of this.roads) {
-      if (road.joins.start) out.push({ road: road.id, end: 'start', onto: road.joins.start.road, at: road.joins.start.at });
-      if (road.joins.end) out.push({ road: road.id, end: 'end', onto: road.joins.end.road, at: road.joins.end.at });
-    }
-    return out;
+    return this.junctionList;
+  }
+
+  /** The junction nearest area (e, n) within `reach` metres of its middle. */
+  junctionNear(e: number, n: number, reach: number): Junction | null {
+    let best: Junction | null = null;
+    for (const j of this.junctionList) if (Math.hypot(j.e - e, j.n - n) < reach && (!best || Math.hypot(j.e - e, j.n - n) < Math.hypot(best.e - e, best.n - n))) best = j;
+    return best;
+  }
+
+  /** What traffic coming in on an arm must do now: go (it has priority, or green), give way, stop, or the light's colour. */
+  armSignal(arm: Arm, seconds: number): Signal | 'priority' | 'yield' | 'stop' {
+    if (arm.control === 'lights') return signalState(arm.phase, seconds);
+    return arm.control === 'none' ? 'priority' : arm.control;
   }
 }

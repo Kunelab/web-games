@@ -133,10 +133,11 @@ runtime combiner in three.js first.
       roads, `src/terrain/road-design.ts`) as French profiles with lanes, directions, speed
       limits, bike lanes, pavements, crossings and traffic lights, joined end to side, and
       `src/terrain/road-network.ts` answers which lane is where, the light ahead and the
-      junctions. Still to do: junction geometry (the decks overlap where roads meet),
-      roundabouts, turn lanes and their connections lane to lane, bridges, street furniture and
-      street lights. IGN's roads (`troncon_de_route`) are no longer drawn; they could seed a
-      first network to edit.
+      junctions, with junctions paved and controlled (give way, STOP, lights taking turns),
+      roundabouts, signs, bridges (the Saint-Nazaire bridge too) and tunnels. Still to do: turn
+      lanes and paths lane to lane across junctions (for traffic), interchanges, street
+      furniture and street lights. IGN's roads (`troncon_de_route`) are no longer drawn; they
+      could seed a first network to edit.
 - [ ] Bridges and tunnels: the Saint-Nazaire bridge deck and its approaches. The build leaves
       out IGN's bridge sections, so the car cannot cross the estuary.
 - [ ] Port and industry: moving ships, cranes, the Chantiers de l'Atlantique shipyard, the
