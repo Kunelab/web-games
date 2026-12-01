@@ -17,6 +17,7 @@ export const playFr: TranslationOf<typeof playEn> = {
   "play.defaultName": "Joueur",
   "play.waitingForStart": "En attente du lancement.",
   "play.playerCount": "{count} joueur(s)",
+  "play.yearClue": "Année : {year}",
   "play.finished": "Terminé",
 
   "play.answer": "Réponse",

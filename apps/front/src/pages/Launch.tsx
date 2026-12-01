@@ -13,6 +13,8 @@ import { Badge, Button, Field, Input, Loading, Select, Switch } from '../ui';
 import { PublicSwitch } from '../ui/PublicSwitch';
 import { RoomDoor } from '../ui/RoomDoor';
 import { ShareLink } from '../ui/ShareLink';
+import { TimingLimits } from '../ui/TimingLimits';
+import { YearSetting } from '../ui/YearSetting';
 import { BlindtestSource, type BlindtestDraw } from './BlindtestSource';
 import { hasChoices, OPEN_FILTER, playlistSelection, type PlaylistFilter } from './playlist-selection';
 import { PlaylistSource } from './PlaylistSource';
@@ -348,6 +350,18 @@ export default function Launch({ source = 'playlist' }: { source?: LaunchSource 
               })
             }
           />
+
+          {/* Asked after the two switches above because they decide whether each
+              limit can be felt: an oral game nobody advances has no deadline, and
+              a reveal only times out when the game advances by itself. */}
+          <TimingLimits
+            maxAnswerMs={config.maxAnswerMs}
+            maxRevealMs={config.maxRevealMs}
+            showAnswer={!config.oral || config.autoAdvance}
+            showReveal={config.autoAdvance}
+            onChange={(next) => setConfig({ ...config, ...next })}
+          />
+          <YearSetting value={config.year} onChange={(year) => setConfig({ ...config, year })} />
 
           {/* Everything below decides how answers are scored and arbitrated, which
               is not a question an oral game has. */}

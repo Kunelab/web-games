@@ -314,6 +314,53 @@ export function playedWindows(windows: ClipWindows): ClipWindows {
   };
 }
 
+/** What a room hears, stretched to the round's clock. `endReveal` null: on to the end of the video. */
+export interface HeardWindows {
+  startGuess: number;
+  endGuess: number;
+  startReveal: number;
+  endReveal: number | null;
+}
+
+/**
+ * The played windows, stretched so the clip lasts as long as the phase it plays in.
+ *
+ * The windows are cut to the round's usual pace, and the round's clock is
+ * usually cut to them, but not always: the guess has a floor (`MIN_ANSWER_MS`),
+ * an item can carry a time of its own, and a reveal the host moves on by hand
+ * lasts as long as they take. Played as cut, the clip stopped there and the room
+ * sat through the rest of the phase in silence, which sounds like a fault.
+ *
+ * The guess grows later into the song first, but never past where the reveal
+ * starts when the reveal comes later: playing into it would play the answer.
+ * Whatever is still missing comes from before it instead. The reveal just plays
+ * on, for its timer or, with no timer, until the round moves.
+ *
+ * Only ever longer, so the timing limits a room sets still cut the phase short
+ * and the clip with it. Shared by the stage that plays the clip and the server
+ * that tells it what to buffer next, so the two agree to the second.
+ */
+export function heardWindows(windows: ClipWindows, clock: { answerMs: number; revealMs: number | null }): HeardWindows {
+  const played = playedWindows(windows);
+  let { startGuess, endGuess } = played;
+
+  const short = clock.answerMs / 1000 - (endGuess - startGuess);
+  if (short > 0) {
+    const ceiling =
+      played.startReveal > played.startGuess ? Math.max(played.endGuess, played.startReveal) : Number.POSITIVE_INFINITY;
+    const later = Math.min(short, ceiling - endGuess);
+    endGuess += later;
+    startGuess = Math.max(0, startGuess - (short - later));
+  }
+
+  return {
+    startGuess,
+    endGuess,
+    startReveal: played.startReveal,
+    endReveal: clock.revealMs === null ? null : Math.max(played.endReveal, played.startReveal + clock.revealMs / 1000)
+  };
+}
+
 /**
  * How long the excerpt runs, in milliseconds, at least something playable.
  *

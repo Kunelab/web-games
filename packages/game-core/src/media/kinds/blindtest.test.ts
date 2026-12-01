@@ -4,6 +4,7 @@ import { describe, it } from 'node:test';
 import {
   blindtest,
   blindtestPayloadSchema,
+  heardWindows,
   videoInDoubt,
   videoProposalOf,
   withHandEdits,
@@ -106,5 +107,69 @@ describe('a replacement video proposed for a doubted one', () => {
   it('caps the refused list', () => {
     const tooMany = Array.from({ length: 21 }, (_, index) => `video${String(index).padStart(6, '0')}`);
     assert.equal(blindtestPayloadSchema.safeParse({ ...base, videoRejected: tooMany }).success, false);
+  });
+});
+
+/**
+ * The clip stretched to the round's clock.
+ *
+ * The bug this guards against was audible and nothing else: a clip shorter
+ * than its phase stopped, and the room sat in silence until the clock ran out,
+ * which sounds like a broken game. And the one way to get the fix wrong is
+ * worse than the bug, so it is tested too: a guess stretched into the reveal
+ * plays the answer.
+ */
+describe('heardWindows', () => {
+  // Guess 50 to 60 (ten seconds), reveal 70 to 75 (five).
+  const clip = { startGuess: 50, endGuess: 60, startReveal: 70, endReveal: 80 };
+
+  it('leaves a clip as long as its phases alone', () => {
+    assert.deepEqual(heardWindows(clip, { answerMs: 10_000, revealMs: 5_000 }), {
+      startGuess: 50,
+      endGuess: 60,
+      startReveal: 70,
+      endReveal: 75
+    });
+  });
+
+  it('plays the guess on until the guess time is up', () => {
+    const heard = heardWindows(clip, { answerMs: 14_000, revealMs: 5_000 });
+    assert.equal(heard.startGuess, 50);
+    assert.equal(heard.endGuess, 64);
+  });
+
+  it('never plays the guess into the reveal, taking the rest from before', () => {
+    const heard = heardWindows(clip, { answerMs: 30_000, revealMs: 5_000 });
+    assert.equal(heard.endGuess, 70, 'up to the reveal and no further');
+    assert.equal(heard.startGuess, 40, 'the ten seconds still missing, from before');
+  });
+
+  it('never starts before the beginning of the video', () => {
+    const early = { startGuess: 2, endGuess: 6, startReveal: 6, endReveal: 11 };
+    const heard = heardWindows(early, { answerMs: 30_000, revealMs: 5_000 });
+    assert.equal(heard.startGuess, 0);
+    assert.equal(heard.endGuess, 6);
+  });
+
+  it('stretches freely when the reveal is earlier in the song', () => {
+    const late = { startGuess: 100, endGuess: 110, startReveal: 30, endReveal: 40 };
+    assert.equal(heardWindows(late, { answerMs: 20_000, revealMs: 5_000 }).endGuess, 120);
+  });
+
+  it('plays the reveal for as long as it lasts', () => {
+    assert.equal(heardWindows(clip, { answerMs: 10_000, revealMs: 12_000 }).endReveal, 82);
+  });
+
+  it('plays the reveal on to the end when the host moves on by hand', () => {
+    assert.equal(heardWindows(clip, { answerMs: 10_000, revealMs: null }).endReveal, null);
+  });
+
+  it('only ever lengthens: a shorter phase leaves the clip as it was cut', () => {
+    assert.deepEqual(heardWindows(clip, { answerMs: 5_000, revealMs: 3_000 }), {
+      startGuess: 50,
+      endGuess: 60,
+      startReveal: 70,
+      endReveal: 75
+    });
   });
 });

@@ -1,4 +1,4 @@
-import { playedWindows, type ClipWindows, type NextClipView } from 'game-core';
+import { heardWindows, playedWindows, type ClipWindows, type HeardWindows } from 'game-core';
 import { msg } from 'i18n';
 import { useEffect, useRef, useState } from 'react';
 
@@ -41,22 +41,49 @@ interface Buffered {
   slot: Slot;
   code: string;
   start: number;
-  end: number;
+  /** Null plays on to the end of the video: a reveal the host moves on by hand. */
+  end: number | null;
+}
+
+/** A clip to buffer: the next round's, or this round's reveal. */
+interface Upcoming {
+  code: string;
+  start: number;
+  end: number | null;
+  volume: number;
 }
 
 /**
- * The windows the room hears, cut down from the authored ones.
+ * The windows the room hears, cut down from the authored ones and stretched to the round's clock.
  *
  * The payload is the authored window, as stored; `playedWindows` is what the
- * server timed the round by, so the clip and the countdown end together.
+ * server timed the round by, and `heardWindows` stretches it to the phase's
+ * real length, so the clip and the countdown end together and a clip shorter
+ * than its phase does not stop and leave the room in silence. Without a clock
+ * (no round yet, or an older server) the windows are only cut, as they were.
  */
-function heard(payload: unknown): Partial<ClipWindows> & { volume?: number } {
+function heard(
+  payload: unknown,
+  clock: { answerMs?: number; revealMs?: number | null }
+): Partial<HeardWindows> & { volume?: number } {
   const authored = (payload ?? {}) as Partial<ClipWindows> & { volume?: number };
   const { startGuess, endGuess, startReveal, endReveal } = authored;
   if (startGuess === undefined || endGuess === undefined || startReveal === undefined || endReveal === undefined) {
     return authored;
   }
-  return { ...playedWindows({ startGuess, endGuess, startReveal, endReveal }), volume: authored.volume };
+  const windows = { startGuess, endGuess, startReveal, endReveal };
+  if (clock.answerMs === undefined || clock.revealMs === undefined) {
+    return { ...playedWindows(windows), volume: authored.volume };
+  }
+  return {
+    ...heardWindows(windows, { answerMs: clock.answerMs, revealMs: clock.revealMs }),
+    volume: authored.volume
+  };
+}
+
+/** YouTube's load options for a window, leaving the end out for one that plays on. */
+function clipOptions(videoId: string, start: number, end: number | null) {
+  return end === null ? { videoId, startSeconds: start } : { videoId, startSeconds: start, endSeconds: end };
 }
 
 /**
@@ -122,6 +149,8 @@ export function BlindtestAudio({
   code,
   payload,
   phase,
+  answerMs,
+  revealMs,
   next,
   onUnplayable
 }: {
@@ -136,8 +165,12 @@ export function BlindtestAudio({
   code: string;
   payload: unknown;
   phase: string;
+  /** The round's guess time, in ms, which the guess clip is stretched to. See `heardWindows`. */
+  answerMs?: number;
+  /** The round's reveal time, in ms, or null when the reveal waits on the host. */
+  revealMs?: number | null;
   /** The next round's clip, sent during the reveal, to buffer in the idle player. */
-  next?: NextClipView | null;
+  next?: Upcoming | null;
   /**
    * Called once when the clip is definitively not going to play.
    *
@@ -153,7 +186,7 @@ export function BlindtestAudio({
   const t = useT();
   // Only a clip is ever shown: with none loaded, the frame holds whatever played last.
   const revealing = phase === 'reveal' && code !== '';
-  const window_ = heard(payload);
+  const window_ = heard(payload, { answerMs, revealMs });
 
   const volume = window_.volume ?? DEFAULT_VOLUME;
 
@@ -340,7 +373,7 @@ export function BlindtestAudio({
        */
       player.unMute();
       player.setVolume(volume);
-      player.loadVideoById({ videoId: code, startSeconds: start, endSeconds: end });
+      player.loadVideoById(clipOptions(code, start ?? 0, end ?? null));
     }
 
     clearTimeout(grace.current);
@@ -375,7 +408,7 @@ export function BlindtestAudio({
    * the same windows and must not restart the buffering.
    */
   const guessing = code !== '' && !revealing ? `${code}:${start}:${end}` : null;
-  const upcoming: NextClipView | null = revealing
+  const upcoming: Upcoming | null = revealing
     ? (next ?? null)
     : guessing !== null &&
         started === guessing &&
@@ -401,7 +434,7 @@ export function BlindtestAudio({
     const player = slots[idle].player;
     player.mute();
     player.setVolume(upcoming.volume);
-    player.loadVideoById({ videoId: upcoming.code, startSeconds: upcoming.start, endSeconds: upcoming.end });
+    player.loadVideoById(clipOptions(upcoming.code, upcoming.start, upcoming.end));
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [upcoming?.code, upcoming?.start, upcoming?.end, idleReady]);
 

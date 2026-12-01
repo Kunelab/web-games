@@ -55,6 +55,7 @@ export {
   blindtestFameSchema,
   blindtestPayloadSchema,
   playedWindows,
+  heardWindows,
   blindtestVideoProposalSchema,
   VIDEO_REJECTED_MAX,
   videoInDoubt,
@@ -63,7 +64,8 @@ export {
   type BlindtestFame,
   type BlindtestVideoProposal,
   type BlindtestPayload,
-  type ClipWindows
+  type ClipWindows,
+  type HeardWindows
 } from './media/kinds/blindtest.js';
 export { quiz, quizPayloadSchema, type QuizPayload } from './media/kinds/quiz.js';
 export { imageReveal, imageRevealPayloadSchema, type ImageRevealPayload } from './media/kinds/image-reveal.js';
@@ -110,11 +112,14 @@ export {
 } from './protocol/clock.js';
 
 export {
+  ANSWER_LIMIT_CHOICES_MS,
   JOIN_CODE_LENGTH,
+  REVEAL_LIMIT_CHOICES_MS,
   defaultSessionConfig,
   generateJoinCode,
   isJoinCode,
   joinCodeSchema,
+  limitTiming,
   sessionConfigSchema,
   type BadgeProgressView,
   type BuzzView,

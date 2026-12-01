@@ -21,6 +21,7 @@ export const playEn = {
   "play.defaultName": "Player",
   "play.waitingForStart": "Waiting for the start.",
   "play.playerCount": "{count} player(s)",
+  "play.yearClue": "Year: {year}",
   "play.finished": "Finished",
 
   "play.answer": "Answer",

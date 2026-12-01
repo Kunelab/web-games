@@ -3,11 +3,17 @@ import type { LobbyGame, QuickOptionSpec } from './state.js';
 /**
  * What a quick room is allowed to argue about.
  *
- * Three dials per game, never more. The whole promise of a quick match is that it
- * starts — a setup screen with twenty switches is the thing it exists instead of,
- * and every extra option is another way for five strangers to fail to agree. What
- * survived the cut is the same triple everywhere: what we play, how hard, and how
- * long it takes.
+ * Three dials per game, and two more for the quiz's clock. The whole promise of a
+ * quick match is that it starts — a setup screen with twenty switches is the thing
+ * it exists instead of, and every extra option is another way for five strangers
+ * to fail to agree. What survived the cut is the same triple everywhere: what we
+ * play, how hard, and how long it takes.
+ *
+ * The quiz's two time limits are the exception, and they are built not to cost
+ * an agreement: both default to the rounds' own times and are never rolled, so a
+ * room that ignores them plays exactly the game it would have before. They are
+ * there for the room that finds the rounds too slow, which is a thing only the
+ * people sitting through them can say.
  *
  * The values are opaque strings on purpose. Turning `"cauchemar"` into a config is
  * the server's job, and keeping that mapping out of here is what lets the browser
@@ -40,6 +46,14 @@ export const QUICK_PLAYLIST_KEY = 'playlist';
  */
 export const QUICK_INFINITE_VALUE = 'infini';
 
+/**
+ * The time-limit choice that is no limit: every round keeps its own time.
+ *
+ * The other values are whole seconds as strings (`"15"`), read by the server
+ * and nothing else; see `quizConfig`.
+ */
+export const QUICK_TIME_NORMAL = 'normal';
+
 const QUIZ_SPECS: QuickOptionSpec[] = [
   {
     key: QUICK_PLAYLIST_KEY,
@@ -70,6 +84,31 @@ const QUIZ_SPECS: QuickOptionSpec[] = [
     ],
     roll: false,
     fallback: 'on'
+  },
+  {
+    key: 'answerTime',
+    label: 'lobby.opt.answerTime',
+    hint: 'lobby.opt.answerTime.hint',
+    choices: [
+      { value: QUICK_TIME_NORMAL, label: 'lobby.choice.time.normal' },
+      { value: '20', label: 'lobby.choice.seconds.20' },
+      { value: '15', label: 'lobby.choice.seconds.15' },
+      { value: '10', label: 'lobby.choice.seconds.10' }
+    ],
+    roll: false,
+    fallback: QUICK_TIME_NORMAL
+  },
+  {
+    key: 'revealTime',
+    label: 'lobby.opt.revealTime',
+    hint: 'lobby.opt.revealTime.hint',
+    choices: [
+      { value: QUICK_TIME_NORMAL, label: 'lobby.choice.time.normal' },
+      { value: '5', label: 'lobby.choice.seconds.5' },
+      { value: '3', label: 'lobby.choice.seconds.3' }
+    ],
+    roll: false,
+    fallback: QUICK_TIME_NORMAL
   }
 ];
 

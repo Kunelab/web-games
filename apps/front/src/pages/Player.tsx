@@ -155,6 +155,8 @@ export default function Player() {
             }
             payload={session.stageRound?.payload}
             phase={session.stageRound?.phase ?? ''}
+            answerMs={session.stageRound?.answerMs}
+            revealMs={session.stageRound?.revealMs}
             next={session.stageRound?.next}
           />
         )}
@@ -428,6 +430,11 @@ export function RoundPanel({
       {heldNote}
 
       {!hidePresentation && <Presentation round={round} serverNow={serverNow} />}
+
+      {/* The song's year, when the room plays with it as a clue. See `SessionConfig.year`. */}
+      {round.yearClue !== undefined && (
+        <p className="play-label">📅 {t(msg('play.yearClue', { year: round.yearClue }))}</p>
+      )}
 
       {/*
         On a raced round the answer boxes belong to one person at a time.

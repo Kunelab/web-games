@@ -24,10 +24,12 @@ import {
   openAnswers,
   relabelAnswers,
   resolveBuzzRace,
+  songYearOf,
   submitAnswer,
   toRoundView,
   toSessionView,
   upcomingMediaId,
+  withYearAnswer,
   type SessionState
 } from './session.js';
 
@@ -746,13 +748,30 @@ describe('the next clip', () => {
     ...overrides
   });
 
+  /** A song's own timing: the guess lasts as long as its clip is heard, as `blindtest.timingFromPayload` sets it. */
+  const SONG_TIMING = { answerMs: 15_000, revealMs: 5_000 };
+
   it('is the window the room will hear of it', () => {
-    assert.deepEqual(nextClipOf(media({ kind: 'blindtest', payload: clip() })), {
+    assert.deepEqual(nextClipOf(media({ kind: 'blindtest', payload: clip(), effectiveTiming: SONG_TIMING })), {
       code: 'dQw4w9WgXcQ',
       start: 85,
       end: 100,
       volume: 70
     });
+  });
+
+  it('is stretched to a guess longer than the clip, as the stage will stretch it', () => {
+    // Twenty seconds to guess a fifteen second clip whose reveal starts inside it:
+    // nothing later without playing the answer, so five more from before.
+    const next = nextClipOf(media({ kind: 'blindtest', payload: clip(), effectiveTiming: { answerMs: 20_000, revealMs: 5_000 } }));
+    assert.deepEqual(next && { start: next.start, end: next.end }, { start: 80, end: 100 });
+  });
+
+  it('follows the room’s guess limit, never stretching past it', () => {
+    const next = nextClipOf(media({ kind: 'blindtest', payload: clip(), effectiveTiming: SONG_TIMING }), {
+      maxAnswerMs: 10_000
+    });
+    assert.deepEqual(next && { start: next.start, end: next.end }, { start: 85, end: 100 });
   });
 
   it('is nothing for a round that is not a clip', () => {
@@ -814,5 +833,129 @@ describe('a shuffle that deals the unheard first', () => {
     let positions = 0;
     for (let run = 0; run < 2_000; run++) positions += freshFirstOrder(ids, new Map(), random).indexOf(10);
     assert.ok(Math.abs(positions / 2_000 - 4.5) < 0.3, String(positions / 2_000));
+  });
+});
+
+/**
+ * The room's limits on a round's time.
+ *
+ * Tested here because the rule is easy to get backwards in a way no screen
+ * shows: a limit that lengthened a short round would play seconds of silence
+ * after a clip ended, and one applied to the study phase would change a memory
+ * panel's puzzle rather than its pace.
+ */
+describe('time limits', () => {
+  it('shortens the guess and the reveal to the limits', () => {
+    const { state } = playing(['Ana'], { buzzer: false, maxAnswerMs: 10_000, maxRevealMs: 3_000 });
+    assert.equal(state.round?.timing.answerMs, 10_000);
+    assert.equal(state.round?.timing.revealMs, 3_000);
+    assert.equal(state.round?.phaseEndsAt, 1_000 + 10_000);
+  });
+
+  it('never lengthens a round that is already shorter', () => {
+    const { state } = playing(['Ana'], { buzzer: false, maxAnswerMs: 60_000, maxRevealMs: 60_000 });
+    assert.equal(state.round?.timing.answerMs, 30_000);
+    assert.equal(state.round?.timing.revealMs, 5_000);
+  });
+
+  it('leaves the rounds their own times without a limit', () => {
+    const { state } = playing(['Ana'], { buzzer: false });
+    assert.equal(state.round?.timing.answerMs, 30_000);
+    assert.equal(state.round?.timing.revealMs, 5_000);
+  });
+
+  it('leaves a study phase alone', () => {
+    const panel = media({ effectiveTiming: { answerMs: 90_000, studyMs: 20_000, revealMs: 15_000 } });
+    const state = createSession({
+      playlistName: 'Test',
+      playlistId: null,
+      hostUserId: null,
+      items: [panel],
+      config: config({ buzzer: false, maxAnswerMs: 15_000 }),
+      code: 'ABCDE'
+    });
+    advance(state, () => panel, 1_000);
+    assert.equal(state.round?.phase, 'study');
+    assert.equal(state.round?.timing.studyMs, 20_000);
+    assert.equal(state.round?.timing.answerMs, 15_000);
+  });
+
+  it('treats a session saved before the limits existed as having none', () => {
+    const legacy: Partial<SessionConfig> = config({ buzzer: false });
+    delete legacy.maxAnswerMs;
+    delete legacy.maxRevealMs;
+    const item = media();
+    const state = createSession({
+      playlistName: 'Test',
+      playlistId: null,
+      hostUserId: null,
+      items: [item],
+      config: legacy as SessionConfig,
+      code: 'ABCDE'
+    });
+    advance(state, () => item, 1_000);
+    assert.equal(state.round?.timing.answerMs, 30_000);
+    assert.equal(state.round?.timing.revealMs, 5_000);
+  });
+});
+
+/**
+ * The song's year, guessed or shown.
+ *
+ * The year comes from the playlist's own dates, so these check the three ways
+ * it could go wrong without anybody noticing at the table: a year asked twice
+ * on a song that already asks for it, a year added to the catalogue's copy of
+ * the song rather than this room's round, and a clue shown to a room that
+ * did not ask for one.
+ */
+describe('the song’s year', () => {
+  const CLIP = { code: 'dQw4w9WgXcQ', startGuess: 80, endGuess: 100, startReveal: 99, endReveal: 109, volume: 70 };
+  const song = (overrides: Partial<MediaView> = {}) =>
+    media({
+      kind: 'blindtest',
+      date: '1984-06-01',
+      payload: CLIP,
+      // A song's own answers, without the year the shared fixture asks for.
+      answers: [
+        field({ key: 'title', label: 'field.title', value: 'Jump', points: 3 }),
+        field({ key: 'artist', label: 'field.artist', value: 'Van Halen', points: 2 })
+      ],
+      effectiveTiming: { answerMs: 15_000, revealMs: 5_000 },
+      ...overrides
+    });
+
+  it('is the year of the song’s date, or the one the catalogue found', () => {
+    assert.equal(songYearOf(song()), 1984);
+    assert.equal(songYearOf(song({ date: null, payload: { ...CLIP, fame: { year: 1991 } } })), 1991);
+    assert.equal(songYearOf(song({ date: null })), null);
+    assert.equal(songYearOf(media({ date: '1984-06-01' })), null, 'a quiz question’s date is not a year to guess');
+  });
+
+  it('is added as a one-point answer, matched exactly, when the room guesses it', () => {
+    const item = song();
+    const { state } = playing(['Ana'], { buzzer: false, year: 'guess' }, item);
+    const year = state.round?.answers.find((field) => field.key === 'year');
+    assert.equal(year?.value, '1984');
+    assert.equal(year?.points, 1);
+    assert.equal(year?.tolerance, 0);
+    assert.equal(item.answers.length, 2, 'the song itself is left as it was');
+  });
+
+  it('is not asked twice on a song that already asks for it', () => {
+    const own = field({ key: 'annee', label: 'Année', value: '1985', points: 4 });
+    assert.equal(withYearAnswer([own], 1984).length, 1);
+  });
+
+  it('is neither asked nor shown by default', () => {
+    const { state, ids } = playing(['Ana'], { buzzer: false }, song());
+    assert.equal(state.round?.answers.some((field) => field.key === 'year'), false);
+    assert.equal(toSessionView(state, ids[0] ?? null, false, CONTEXT).round?.yearClue, undefined);
+  });
+
+  it('is shown to the phones and the host as a clue, and not asked', () => {
+    const { state, ids } = playing(['Ana'], { buzzer: false, year: 'clue' }, song());
+    assert.equal(state.round?.answers.some((field) => field.key === 'year'), false);
+    assert.equal(toSessionView(state, ids[0] ?? null, false, CONTEXT).round?.yearClue, 1984);
+    assert.equal(toSessionView(state, null, true, CONTEXT).hostRound?.yearClue, 1984);
   });
 });

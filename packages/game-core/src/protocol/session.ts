@@ -80,6 +80,8 @@ export interface RoundView {
   lockedFieldKeys: string[];
   /** The race for the right to answer. Absent unless the round is a buzzer round. */
   buzz?: BuzzView;
+  /** The song's year, shown as a clue while guessing. Absent unless the room asked for it. See `SessionConfig.year`. */
+  yearClue?: number;
 }
 
 /**
@@ -193,6 +195,14 @@ export interface HostRoundView {
   phaseStartAt: number;
   phaseEndsAt: number | null;
   answerMs: number;
+  /**
+   * How long the reveal lasts, in ms, or null when it waits on the host.
+   *
+   * Known from the start of the round, unlike the reveal's deadline, because the
+   * stage buffers the reveal's clip during the guess and has to buffer the length
+   * it will play. See `heardWindows`.
+   */
+  revealMs: number | null;
   payload: unknown;
   /**
    * `aliases` travels so the correction form can show what is already accepted.
@@ -204,6 +214,8 @@ export interface HostRoundView {
   answers: { key: string; label: string; value: string; aliases: string[]; points: number }[];
   /** The next round's clip, during the reveal. See `NextClipView`. */
   next?: NextClipView;
+  /** The song's year, for the television to show as a clue. See `RoundView.yearClue`. */
+  yearClue?: number;
 }
 
 /**
@@ -318,6 +330,8 @@ export interface StageRoundView {
   phaseStartAt: number;
   phaseEndsAt: number | null;
   answerMs: number;
+  /** How long the reveal lasts, in ms, or null when it waits on the host. See `heardWindows`. */
+  revealMs: number | null;
   payload: unknown;
   /** The next round's clip, during the reveal. See `NextClipView`. */
   next?: NextClipView;
@@ -392,6 +406,23 @@ export interface SessionView {
    * own players. Everybody else's view never carries it.
    */
   password?: string;
+  /**
+   * The settings the host can still change in the lobby: the limits on each
+   * round's time, and what the song's year does.
+   *
+   * Present only when `isHost`: nobody else can change them, and a phone has
+   * the deadline of the round in front of it, which is the only form of this
+   * that matters to a player. `timed` and `autoAdvance` say whether each limit
+   * can be felt at all — an oral game nobody advances has no answer deadline to
+   * shorten, and a reveal only times out when the game advances by itself.
+   */
+  lobbyOptions?: {
+    maxAnswerMs: number | null;
+    maxRevealMs: number | null;
+    year: SessionConfig['year'];
+    timed: boolean;
+    autoAdvance: boolean;
+  };
   /** Present only when `isHost`. */
   hostRound?: HostRoundView | null;
   /**
@@ -468,6 +499,47 @@ export const sessionConfigSchema = z.object({
   buzzerWindowMs: z.number().int().min(3_000).max(30_000).default(8_000),
   /** Advance automatically when the reveal timer ends, rather than waiting. */
   autoAdvance: z.boolean().default(true),
+
+  /**
+   * The most time any round gets to be guessed, in ms. Null lets every round
+   * keep its own.
+   *
+   * A ceiling and never a floor. Each item already carries the time it was
+   * written for (a blind test's is the length of its clip, a memory panel's is
+   * authored beside the panel), and that is the right answer for a room that
+   * has not said otherwise. A room that wants a faster evening only ever means
+   * "less than that", so a round already shorter than the limit stays as it is;
+   * lengthening a clip past its authored end would just be silence.
+   *
+   * The memory panel's study phase is not part of this: looking at the image is
+   * not guessing, and cutting it would change the puzzle rather than the pace.
+   */
+  maxAnswerMs: z.number().int().min(3_000).max(600_000).nullable().default(null),
+  /**
+   * The most time any answer stays on screen before the next round, in ms. Null
+   * lets every round keep its own.
+   *
+   * A ceiling, like `maxAnswerMs`, and only felt with `autoAdvance`: without it
+   * the reveal stays up until the host moves on, however long that is.
+   */
+  maxRevealMs: z.number().int().min(1_000).max(120_000).nullable().default(null),
+
+  /**
+   * What a song's year does during the guess: nothing, an answer, or a clue.
+   *
+   * The year is the song's release date, which the playlist already holds (it is
+   * what `chronological` sorts by), so a room can play with it without anybody
+   * adding a year field to every song by hand. `guess` adds one to every song
+   * that has a date and no year answer of its own, for a bonus point. `clue`
+   * shows it instead, on the screens and the phones, while the room guesses the
+   * rest.
+   *
+   * One setting with three values rather than two switches, because the two
+   * cannot both be on: a year shown on screen is not a year anybody guesses, and
+   * scoring it would hand everybody a free point. Songs only: a quiz question's
+   * date is when it was written, which is not something to guess.
+   */
+  year: z.enum(['off', 'guess', 'clue']).default('off'),
   scoring: scoringConfigSchema.default(scoringConfigSchema.parse({})),
 
   /**
@@ -547,6 +619,38 @@ export const sessionConfigSchema = z.object({
 export type SessionConfig = z.infer<typeof sessionConfigSchema>;
 
 export const defaultSessionConfig: SessionConfig = sessionConfigSchema.parse({});
+
+/**
+ * The guess limits offered on every screen that sets one, in ms, longest first.
+ *
+ * One list so the launch form, the lobby and a quick room's vote all offer the
+ * same values: a host who saw "15 s" on the launch page should find it again
+ * in the lobby. The schema accepts any value in range; these are only what is
+ * put on the buttons.
+ */
+export const ANSWER_LIMIT_CHOICES_MS = [30_000, 20_000, 15_000, 10_000, 5_000] as const;
+
+/** The reveal limits offered, in ms, longest first. See `ANSWER_LIMIT_CHOICES_MS`. */
+export const REVEAL_LIMIT_CHOICES_MS = [10_000, 5_000, 3_000] as const;
+
+/**
+ * A round's own timing, shortened to the room's limits.
+ *
+ * Read with `??` because a session persisted before the limits existed comes
+ * back without the fields at all, and that has to mean "no limit".
+ */
+export function limitTiming<Timing extends { answerMs: number; revealMs: number }>(
+  timing: Timing,
+  config: Partial<Pick<SessionConfig, 'maxAnswerMs' | 'maxRevealMs'>>
+): Timing {
+  const maxAnswerMs = config.maxAnswerMs ?? null;
+  const maxRevealMs = config.maxRevealMs ?? null;
+  return {
+    ...timing,
+    answerMs: maxAnswerMs === null ? timing.answerMs : Math.min(timing.answerMs, maxAnswerMs),
+    revealMs: maxRevealMs === null ? timing.revealMs : Math.min(timing.revealMs, maxRevealMs)
+  };
+}
 
 /**
  * Join codes are typed by hand from a phone, so the alphabet excludes the

@@ -124,6 +124,7 @@ export const atelierEn = {
   "field.whoWhat": "Who / what?",
   "field.answer": "Answer",
   "field.title": "Title",
+  "field.year": "Year",
   "field.artist": "Artist",
   /*
    * The prompt for a round whose answer is what the music comes FROM, not what
@@ -516,6 +517,20 @@ export const atelierEn = {
   "launch.buzzerWindow": "Seconds to answer",
   "launch.buzzerWindow.hint":
     "How long the buzzer is held. Short keeps pressing early a gamble.",
+  "launch.answerLimit": "Time to guess",
+  "launch.answerLimit.hint":
+    "At most, per round. Shorter rounds keep their own time; a blind test round normally lasts as long as its clip.",
+  "launch.revealLimit": "Time on the answer",
+  "launch.revealLimit.hint":
+    "How long the answer stays up before the next round, at most. Only when the game advances by itself.",
+  "launch.limit.none": "Each round’s own",
+  "launch.limit.seconds": "{count} s at most",
+  "launch.year": "Year of the song",
+  "launch.year.hint":
+    "Taken from each song's release date. To guess, it is a bonus point; as a clue, it shows on the screens while people guess the rest.",
+  "launch.year.off": "Not used",
+  "launch.year.guess": "To guess (bonus point)",
+  "launch.year.clue": "Shown as a clue",
   "launch.attempts.hint": "How many wrong answers before a field locks.",
   "launch.filter.title": "What will be played",
   "launch.filter.kept": "media kept out of {total}",

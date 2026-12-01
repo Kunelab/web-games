@@ -127,6 +127,22 @@ export interface ClientToServerEvents {
    */
   'host:setTv': (payload: { hostToken: string; playerId: string | null }) => void;
   /**
+   * Changes the settings a lobby can still change, before the game starts: the
+   * limits on each round's guess and reveal time, and what the song's year does.
+   *
+   * Lobby only. Changing the clock under a round in play would move a deadline
+   * the phones are already counting down to, and a game halfway through has
+   * already shown the room what it is playing. A field left out keeps its
+   * current value; null removes a limit. See `SessionConfig.maxAnswerMs` and
+   * `SessionConfig.year`.
+   */
+  'host:setOptions': (payload: {
+    hostToken: string;
+    maxAnswerMs?: number | null;
+    maxRevealMs?: number | null;
+    year?: 'off' | 'guess' | 'clue';
+  }) => void;
+  /**
    * The room saying the reveal is wrong, so the library entry goes.
    *
    * Host-only, and that is a judgement rather than an oversight. The catalogue is

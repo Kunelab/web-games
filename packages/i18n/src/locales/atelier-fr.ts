@@ -121,6 +121,7 @@ export const atelierFr: TranslationOf<typeof atelierEn> = {
   "field.whoWhat": "Qui / quoi ?",
   "field.answer": "Réponse",
   "field.title": "Titre",
+  "field.year": "Année",
   "field.artist": "Artiste",
   /* Voir la note en anglais : l’œuvre d’où vient la musique, pas la musique. */
   "field.work": "Film, série ou jeu",
@@ -502,6 +503,20 @@ export const atelierFr: TranslationOf<typeof atelierEn> = {
   "launch.buzzerWindow": "Secondes pour répondre",
   "launch.buzzerWindow.hint":
     "Durée pendant laquelle le buzzer est tenu. Court, pour que buzzer trop tôt reste un pari.",
+  "launch.answerLimit": "Temps pour deviner",
+  "launch.answerLimit.hint":
+    "Au plus, par manche. Une manche plus courte garde son temps ; une manche de blind test dure normalement le temps de son extrait.",
+  "launch.revealLimit": "Temps sur la réponse",
+  "launch.revealLimit.hint":
+    "Combien de temps la réponse reste affichée avant la manche suivante, au plus. Seulement quand la partie enchaîne seule.",
+  "launch.limit.none": "Celui de chaque manche",
+  "launch.limit.seconds": "{count} s maximum",
+  "launch.year": "Année du morceau",
+  "launch.year.hint":
+    "Prise dans la date de sortie de chaque morceau. À deviner, elle rapporte un point bonus ; en indice, elle s’affiche sur les écrans pendant qu’on devine le reste.",
+  "launch.year.off": "Pas utilisée",
+  "launch.year.guess": "À deviner (point bonus)",
+  "launch.year.clue": "Affichée en indice",
   "launch.attempts.hint":
     "Nombre de mauvaises réponses avant qu’un champ se bloque.",
   "launch.filter.title": "Ce qui sera joué",

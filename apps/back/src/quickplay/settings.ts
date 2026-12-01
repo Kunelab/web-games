@@ -30,9 +30,25 @@ export function quizRounds(length: string | undefined): number {
   }
 }
 
+/**
+ * A voted time limit, in ms: whole seconds as a string, or null for "normal".
+ *
+ * Only the values the lobby offers are read, so a forged vote can neither set
+ * a two-second quiz nor slip past the schema's bounds; anything else is no limit.
+ */
+function voteLimitMs(value: string | undefined, offered: readonly number[]): number | null {
+  const ms = Number(value) * 1000;
+  return offered.includes(ms) ? ms : null;
+}
+
+const QUICK_ANSWER_LIMITS_MS = [20_000, 15_000, 10_000] as const;
+const QUICK_REVEAL_LIMITS_MS = [5_000, 3_000] as const;
+
 export function quizConfig(settings: Record<string, string>): SessionConfig {
   return {
     ...defaultSessionConfig,
+    maxAnswerMs: voteLimitMs(settings.answerTime, QUICK_ANSWER_LIMITS_MS),
+    maxRevealMs: voteLimitMs(settings.revealTime, QUICK_REVEAL_LIMITS_MS),
     /**
      * Shuffled, always. A quick match slices the first N of the order, so without
      * this every room that rolled the same quiz would play the same eight rounds.

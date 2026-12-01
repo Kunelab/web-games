@@ -1,4 +1,4 @@
-import { toServerTime, type AnswerAck, type JoinAck } from 'game-core';
+import { toServerTime, type AnswerAck, type JoinAck, type SessionConfig, type SessionView } from 'game-core';
 import { msg } from 'i18n';
 import { useEffect, useRef, useState } from 'react';
 import { useNavigate, useParams, useSearchParams } from 'react-router';
@@ -16,6 +16,8 @@ import { Button, Chip, Loading } from '../ui';
 import { BlindtestAudio } from '../ui/BlindtestAudio';
 import { Ceremony } from '../ui/Ceremony';
 import { RevealImage } from '../ui/RevealImage';
+import { TimingLimits } from '../ui/TimingLimits';
+import { YearSetting } from '../ui/YearSetting';
 import './play.css';
 
 /**
@@ -391,6 +393,12 @@ export default function Host() {
               {t(msg('host.start'))}
             </Button>
           </div>
+          {/* An oral game driven by hand has no clock to shorten, so this is
+              mostly the year: as a clue, it is the one that helps a room talking. */}
+          <LobbyOptions
+            options={session.lobbyOptions}
+            onChange={(next) => socket?.emit('host:setOptions', { hostToken, ...next })}
+          />
         </div>
       )}
 
@@ -509,6 +517,11 @@ export default function Host() {
               <p className="play-note">{t(msg('host.tvHint'))}</p>
             </div>
           )}
+
+          <LobbyOptions
+            options={session.lobbyOptions}
+            onChange={(next) => socket?.emit('host:setOptions', { hostToken, ...next })}
+          />
         </div>
       )}
 
@@ -533,6 +546,8 @@ export default function Host() {
               code={blindtestCode}
               payload={round?.payload}
               phase={round?.phase ?? ''}
+              answerMs={round?.answerMs}
+              revealMs={round?.revealMs}
               next={round?.next}
               /**
                * A clip that cannot play is not a round, so move on.
@@ -641,6 +656,10 @@ export default function Host() {
                     ? prompts.join(' · ')
                     : t(msg('host.answersToFind', { count: round.answers.length }))}
                 </p>
+                {/* The song's year, when the room plays with it as a clue. See `SessionConfig.year`. */}
+                {round.yearClue !== undefined && (
+                  <p className="host-prompt">📅 {t(msg('play.yearClue', { year: round.yearClue }))}</p>
+                )}
                 {round.phase === 'study' && <p className="play-note">{t(msg('host.memorising'))}</p>}
                 {session.oral && round.phase === 'answering' && <p className="play-note">{t(msg('host.yourTurn'))}</p>}
                 {/*
@@ -966,6 +985,37 @@ export default function Host() {
       )}
 
       {error && <p className="play-error">{t(error)}</p>}
+    </div>
+  );
+}
+
+/**
+ * The settings the host can still change in the lobby: the limits on each
+ * round's time, and what the song's year does.
+ *
+ * The same questions as on the launch form, asked again here because this is
+ * where the host sees who turned up: a table of people who already know the
+ * songs wants a faster game, or a harder one, than the one set up for strangers.
+ * A time limit that cannot be felt is not offered — see `SessionView.lobbyOptions`.
+ */
+function LobbyOptions({
+  options,
+  onChange
+}: {
+  options: SessionView['lobbyOptions'];
+  onChange: (next: { maxAnswerMs?: number | null; maxRevealMs?: number | null; year?: SessionConfig['year'] }) => void;
+}) {
+  if (!options) return null;
+  return (
+    <div className="stack-4" style={{ width: '100%', maxWidth: 360, margin: '0 auto' }}>
+      <TimingLimits
+        maxAnswerMs={options.maxAnswerMs}
+        maxRevealMs={options.maxRevealMs}
+        showAnswer={options.timed}
+        showReveal={options.autoAdvance}
+        onChange={onChange}
+      />
+      <YearSetting value={options.year} onChange={(year) => onChange({ year })} />
     </div>
   );
 }

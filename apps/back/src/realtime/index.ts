@@ -63,6 +63,7 @@ import {
   buzzPayloadSchema,
   joinPayloadSchema,
   revealChoicesPayloadSchema,
+  sessionConfigSchema,
   type ClientToServerEvents,
   type ServerToClientEvents
 } from 'game-core';
@@ -629,6 +630,31 @@ export function registerRealtime(
       withHost(payload?.hostToken, async (state) => {
         const playerId = typeof payload?.playerId === 'string' ? payload.playerId : null;
         state.tvPlayerId = playerId !== null && state.players[playerId] ? playerId : null;
+        await games.afterTransition(state);
+      });
+    });
+
+    /**
+     * Changes the lobby's settings: the rounds' time limits and the song's year.
+     *
+     * Refused rather than clamped when a value is out of range: the lobby only
+     * ever offers values inside it, so anything else is not a host asking for
+     * a setting and there is no good guess at what was meant.
+     */
+    socket.on('host:setOptions', (payload) => {
+      withHost(payload?.hostToken, async (state) => {
+        if (state.phase !== 'lobby') return;
+        const shape = sessionConfigSchema.shape;
+        const answer = payload.maxAnswerMs === undefined ? null : shape.maxAnswerMs.safeParse(payload.maxAnswerMs);
+        const reveal = payload.maxRevealMs === undefined ? null : shape.maxRevealMs.safeParse(payload.maxRevealMs);
+        const year = payload.year === undefined ? null : shape.year.safeParse(payload.year);
+        if (answer?.success === false || reveal?.success === false || year?.success === false) return;
+        state.config = {
+          ...state.config,
+          ...(answer ? { maxAnswerMs: answer.data } : {}),
+          ...(reveal ? { maxRevealMs: reveal.data } : {}),
+          ...(year ? { year: year.data } : {})
+        };
         await games.afterTransition(state);
       });
     });

@@ -277,7 +277,7 @@ export class GameManager {
     const item = state.round ? media?.get(state.round.mediaId) : undefined;
     // And the stages buffer the next clip during the reveal, which only the items know.
     const nextId = state.round?.phase === 'reveal' ? upcomingMediaId(state) : null;
-    const next = nextId === null ? null : nextClipOf(media?.get(nextId));
+    const next = nextId === null ? null : nextClipOf(media?.get(nextId), state.config);
     return toSessionView(
       state,
       playerId,

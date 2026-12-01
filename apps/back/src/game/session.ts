@@ -5,12 +5,13 @@ import {
   buzzerScoringConfig,
   clampAnswerTime,
   getMediaKind,
+  heardWindows,
+  limitTiming,
   matchAnswer,
   matchAnyField,
   maxCompensationMs,
   parseEstimate,
   partitionPlayable,
-  playedWindows,
   pooledFields,
   redactAnswerField,
   scoreEstimationRound,
@@ -96,6 +97,8 @@ export interface RoundState {
   answers: AnswerField[];
   payload: unknown;
   timing: { answerMs: number; studyMs?: number; revealMs: number };
+  /** The song's release year, when it has one. Read by `SessionConfig.year`. */
+  year?: number | null;
   phase: RoundPhase;
   phaseStartAt: number;
   phaseEndsAt: number | null;
@@ -594,6 +597,46 @@ function answersTimed(config: SessionConfig): boolean {
 }
 
 /**
+ * A song's release year: its date, or failing that the year the catalogue found for it.
+ *
+ * Songs only, see `SessionConfig.year`. Null for anything else and for a song
+ * nobody has dated, which the year setting then leaves exactly as it was.
+ */
+export function songYearOf(item: Pick<MediaView, 'kind' | 'date' | 'payload'>): number | null {
+  if (item.kind !== 'blindtest') return null;
+  const fromDate = item.date ? Number(item.date.slice(0, 4)) : NaN;
+  if (Number.isInteger(fromDate) && fromDate > 0) return fromDate;
+  const found = (item.payload as { fame?: { year?: number | null } } | null)?.fame?.year;
+  return typeof found === 'number' && Number.isInteger(found) && found > 0 ? found : null;
+}
+
+/** Labels a host may have given a year field of their own, normalised. See `MediaEditor`'s `answerRole`. */
+const YEAR_LABELS = new Set(['annee', 'année', 'year', 'date', 'field.year']);
+
+/**
+ * The song's answers with its year added, for a room that guesses it.
+ *
+ * Worth one point, the bonus the kind's own defaults describe (title and artist
+ * carry the value), and matched exactly: one year off is a different year, and
+ * the fuzzy tolerance that forgives a typo in a name would forgive it here. A
+ * song that already asks for its year keeps its own field: whoever wrote it
+ * chose its points, and asking twice would score the year twice.
+ *
+ * A new array, never the item's: the round holds its answers by reference, and
+ * adding to the item's would add the year to every later room dealt it.
+ */
+export function withYearAnswer(answers: AnswerField[], year: number | null): AnswerField[] {
+  if (year === null) return answers;
+  if (answers.some((field) => field.key === 'year' || YEAR_LABELS.has(field.label.trim().toLowerCase()))) {
+    return answers;
+  }
+  return [
+    ...answers,
+    { key: 'year', label: 'field.year', value: String(year), aliases: [], points: 1, tolerance: 0, directBonus: 0 }
+  ];
+}
+
+/**
  * Starts the next round, or finishes the session.
  *
  * The first phase depends on the kind: a memory panel opens with a study phase
@@ -621,12 +664,17 @@ export function advance(state: SessionState, lookup: MediaLookup, now = Date.now
     return;
   }
 
-  const timing = item.effectiveTiming;
+  // The item's own times, shortened to the room's limits. Fixed here for the whole
+  // round, so everything after (the deadline, the speed score, the reveal) reads
+  // one figure. See `SessionConfig.maxAnswerMs`.
+  const timing = limitTiming(item.effectiveTiming, state.config);
   const opensWithStudy = timing.studyMs !== undefined && timing.studyMs > 0;
 
   // A study phase keeps its timer whatever the answers do: on a memory panel,
   // "you have twenty seconds to look" is the game. See `answersTimed` for the rest.
   const answerEndsAt = answersTimed(state.config) ? now + timing.answerMs : null;
+
+  const year = songYearOf(item);
 
   state.phase = 'playing';
   state.currentRoundIndex = nextIndex;
@@ -637,9 +685,10 @@ export function advance(state: SessionState, lookup: MediaLookup, now = Date.now
     kind: item.kind,
     // Ownerless means the shared catalogue; see `catalogue` on the round.
     catalogue: item.user_id === null,
-    answers: item.answers,
+    answers: state.config.year === 'guess' ? withYearAnswer(item.answers, year) : item.answers,
     payload: item.payload,
     timing,
+    year,
     phase: opensWithStudy ? 'study' : 'answering',
     phaseStartAt: now,
     phaseEndsAt: opensWithStudy ? now + (timing.studyMs ?? 0) : answerEndsAt,
@@ -1563,8 +1612,15 @@ export function toRoundView(state: SessionState, playerId: string | null, contex
     fields: round.answers.map((field) => redactAnswerField(field, revealed.includes(field.key))),
     solvedFieldKeys: solved,
     lockedFieldKeys: locked,
-    buzz: toBuzzView(state, playerId)
+    buzz: toBuzzView(state, playerId),
+    ...yearClueOf(state)
   };
+}
+
+/** The song's year as a clue, when the room asked for one and the song has one. See `SessionConfig.year`. */
+function yearClueOf(state: SessionState): { yearClue?: number } {
+  const year = state.round?.year;
+  return state.config.year === 'clue' && typeof year === 'number' ? { yearClue: year } : {};
 }
 
 /**
@@ -1733,6 +1789,7 @@ function toHostRoundView(
     // Only with the code: see `HostRoundView.category`.
     ...(libraryCode && category ? { category } : {}),
     answerMs: round.timing.answerMs,
+    revealMs: revealMsOf(state),
     payload: round.payload,
     answers: round.answers.map((field) => ({
       key: field.key,
@@ -1741,7 +1798,8 @@ function toHostRoundView(
       aliases: field.aliases,
       points: field.points
     })),
-    ...(next && round.phase === 'reveal' ? { next } : {})
+    ...(next && round.phase === 'reveal' ? { next } : {}),
+    ...yearClueOf(state)
   };
 }
 
@@ -1773,9 +1831,15 @@ function toStageRoundView(state: SessionState, next: NextClipView | null): Stage
     phaseStartAt: round.phaseStartAt,
     phaseEndsAt: round.phaseEndsAt,
     answerMs: round.timing.answerMs,
+    revealMs: revealMsOf(state),
     payload: round.payload,
     ...(next && round.phase === 'reveal' ? { next } : {})
   };
+}
+
+/** How long the round's reveal lasts, or null when it waits on the host. See `heardWindows`. */
+function revealMsOf(state: SessionState): number | null {
+  return state.config.autoAdvance && state.round ? state.round.timing.revealMs : null;
 }
 
 /**
@@ -1784,8 +1848,15 @@ function toStageRoundView(state: SessionState, next: NextClipView | null): Stage
  * The item is the next one in the order, which is the one `advance` deals
  * unless it has been deleted since; a guess that misses costs nothing, since a
  * stage that finds a different clip simply loads it as it always did.
+ *
+ * Stretched to the next round's guess time exactly as the stage will stretch it
+ * (`heardWindows`), with the room's limits applied: a buffered clip is only used
+ * when its window matches to the second.
  */
-export function nextClipOf(item: Pick<MediaView, 'kind' | 'payload'> | undefined): NextClipView | null {
+export function nextClipOf(
+  item: Pick<MediaView, 'kind' | 'payload' | 'effectiveTiming'> | undefined,
+  config: Partial<Pick<SessionConfig, 'maxAnswerMs' | 'maxRevealMs'>> = {}
+): NextClipView | null {
   if (item?.kind !== 'blindtest') return null;
   const payload = item.payload as {
     code?: string;
@@ -1796,8 +1867,8 @@ export function nextClipOf(item: Pick<MediaView, 'kind' | 'payload'> | undefined
     volume?: number;
   };
   if (!payload.code) return null;
-  const played = playedWindows(payload);
-  return { code: payload.code, start: played.startGuess, end: played.endGuess, volume: payload.volume ?? 100 };
+  const heard = heardWindows(payload, { answerMs: limitTiming(item.effectiveTiming, config).answerMs, revealMs: null });
+  return { code: payload.code, start: heard.startGuess, end: heard.endGuess, volume: payload.volume ?? 100 };
 }
 
 /**
@@ -1849,6 +1920,15 @@ export function toSessionView(
     isHost,
     // Read back by the host screen and by nobody else; see `SessionView.password`.
     password: isHost && state.config.password ? state.config.password : undefined,
+    lobbyOptions: isHost
+      ? {
+          maxAnswerMs: state.config.maxAnswerMs ?? null,
+          maxRevealMs: state.config.maxRevealMs ?? null,
+          year: state.config.year ?? 'off',
+          timed: answersTimed(state.config),
+          autoAdvance: state.config.autoAdvance
+        }
+      : undefined,
     hostRound: isHost ? toHostRoundView(state, currentTitle, currentCategory, nextClip) : null,
     /**
      * The stage goes to every phone unless a television has claimed it.
