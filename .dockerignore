@@ -9,3 +9,7 @@ node_modules
 .github
 Dockerfile
 docker-compose.yml
+# The city's raw terrain downloads (gigabytes) and its built pack never go in the image.
+apps/city/data
+apps/city/public/terrain
+apps/city/public/terrain-edits

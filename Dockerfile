@@ -26,6 +26,7 @@ COPY pnpm-lock.yaml pnpm-workspace.yaml package.json tsconfig.base.json ./
 # died on `Cannot find type definition file for 'node'`. A new package under
 # `packages/` has to be added here too.
 COPY apps/back/package.json apps/back/
+COPY apps/city/package.json apps/city/
 COPY apps/front/package.json apps/front/
 COPY packages/chat-core/package.json packages/chat-core/
 COPY packages/coronaz-core/package.json packages/coronaz-core/
