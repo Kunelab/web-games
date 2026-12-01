@@ -74,6 +74,7 @@ import { encodeWalls } from '../../src/terrain/walls-format.ts';
 import { fromLambert93 } from '../../src/terrain/lambert93.ts';
 import { readTiff } from './tiff.ts';
 import { shapeBed } from './stages/bed.ts';
+import { type UnrealExport, unrealDir, writeUnrealGround, writeUnrealRest, writeUnrealWater } from './stages/unreal.ts';
 import { bilinear, smoothRamp } from './grid.ts';
 import { spillFlood } from './stages/spill.ts';
 import { fitBase } from './stages/base.ts';
@@ -494,7 +495,9 @@ const bodies: (Body | null)[] = hydro.features.map(() => null);
 /** Per base cell, how much of it the roads and their verges cover (in 1 m samples, weighted). */
 const roadCover = new Float32Array(BASE_N * BASE_N);
 // Level across, smooth along, junctions met at one height, verges eased: what a road is built as.
-{
+// Only with --ign-roads: IGN's roads are no longer drawn (roads are built by hand, grading their
+// own ground), and levelling where they were left raised ribbons with no road on them.
+if (process.argv.includes('--ign-roads')) {
   const r = smoothRoads(H, S, await readFeatures(BDTOPO_LAYERS.troncon_de_route), AREA.x0, AREA.y0, ROAD_SHOULDER, isEdited, (e, n, w) => {
     roadCover[Math.floor(n / BASE_CELL) * BASE_N + Math.floor(e / BASE_CELL)]! += w;
   });
@@ -617,6 +620,14 @@ const { spill2, ground2 } = spillFlood(H, water, bodyLabels, log);
     }
   }
   log(`outside the disc: eased to ${FLAT} m from ${RIM - RADIUS} m past the rim`);
+}
+
+// Unreal (--ue): the ground as it stands now, the real heights, before the pack's base and noise.
+const UE_DIR = unrealDir(process.argv, path.resolve(import.meta.dirname, '../..'));
+let unreal: UnrealExport | null = null;
+if (UE_DIR) {
+  unreal = writeUnrealGround(UE_DIR, H, log);
+  writeUnrealWater(unreal, spill2, bodyLabels, (label) => bodies[label - 1]?.level ?? null, log);
 }
 
 // 3. Base ---------------------------------------------------------------------------------------
@@ -1014,6 +1025,9 @@ await writeFile(PACK_FILE, final);
   log(`roads: ${roads.length} built by hand; surface: ${surface.length} tiles of 64 m painted by hand`);
 }
 await writeFile(WALLS_FILE, gzipSync(encodeWalls(wallsFile(walls, decks, WALL_HALF, WALL_CAP, (e, n) => inDisc(e, n))), { level: 9 }));
+if (unreal) {
+  writeUnrealRest(unreal, new TerrainSampler(data), WALLS_FILE, log);
+}
 {
   const levels = bodies.filter((b): b is Body => b !== null);
   await writeFile(

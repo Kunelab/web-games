@@ -124,6 +124,10 @@ runtime combiner in three.js first.
 
 ## 2. What the project still needs
 
+The game moves to **Unreal Engine 5**, in `~/workspace/city` (decided 2026-11-30). Its README has
+the plan. The items below hold for either engine; for UE, read "the viewer" as the game. This
+pipeline stays the source of truth for the ground, and `pnpm export:ue` feeds the UE project.
+
 ### The city itself
 - [ ] Buildings. Very vertical, dense, cyberpunk, grown from the real city: BD TOPO's 102,000
       footprints (`batiment`, already downloaded) as the ground floor, then towers,

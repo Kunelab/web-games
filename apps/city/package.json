@@ -13,7 +13,8 @@
     "terrain:build": "tsx scripts/terrain/build.ts",
     "preview": "vite preview --port 5180",
     "weather:fetch": "tsx scripts/weather/fetch.ts",
-    "setup:all": "node scripts/setup.mjs"
+    "setup:all": "node scripts/setup.mjs",
+    "export:ue": "tsx scripts/terrain/build.ts --ue"
   },
   "dependencies": {
     "three": "^0.187.0"

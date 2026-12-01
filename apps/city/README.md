@@ -22,6 +22,11 @@ pnpm terrain:build   # ~80 s, 12 GB of RAM: writes public/terrain/saint-nazaire.
 pnpm dev             # http://localhost:5180
 ```
 
+The game itself is moving to Unreal Engine 5, in `~/workspace/city` (decided 2026-11-30); this
+pipeline stays the source of truth for the ground. `pnpm export:ue` writes what that project
+imports into `../city/Import` (a 16-bit heightmap every 2 m, the ground types' weights, the
+disc's holes, the quays, a manifest; about 70 s, `--out=` and `--spacing=` to change).
+
 The terrain outputs are git-ignored; anyone who wants the viewer runs the two commands. The
 weather (`public/weather/saint-nazaire.json`, 320 kB) is committed; `pnpm weather:fetch`
 fetches it again. Open `http://localhost:5180/?parity` to check the GPU and CPU height functions
