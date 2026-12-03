@@ -711,6 +711,31 @@ export type RequestResult =
 export const REQUEST_SONGS = 20;
 export const REQUEST_SONGS_MAX = 50;
 
+/** A song asked for by its names, without Deezer: see `requestSongs`. */
+export interface RequestedSong {
+  artist: string;
+  title: string;
+  /** When the list knows it: a chart's says when the song charted. */
+  year?: number | null;
+}
+
+/** Why a song of a list was not stored. */
+export type SkippedSongReason = 'invalid' | 'duplicate' | 'in-catalogue' | 'already-asked' | 'no-genre';
+
+export type SongsRequestResult =
+  | {
+      ok: true;
+      /** One request for each genre the songs went to. None for a dry run. */
+      requests: SeedRequest[];
+      /** The songs stored, or that would be for a dry run, by genre. */
+      planned: { genreId: string; songs: { artist: string; title: string; year: number | null }[] }[];
+      skipped: { song: RequestedSong; reason: SkippedSongReason }[];
+    }
+  | { ok: false; reason: 'not-requestable' };
+
+/** The most songs one list may name; a longer one is sent in parts. */
+export const REQUEST_SONGS_LIST_MAX = 1000;
+
 /**
  * Whether an admin can ask for more of a genre.
  *
@@ -831,14 +856,18 @@ function genreOfAlbum(deezerGenre: number | null, side: ChartSide): string | nul
   }
 }
 
+/** The genres of songs in French, where a song of the world's list is never put by its artist's seeds. */
+const FRENCH_GENRES = new Set(['chanson-fr', 'rap-fr']);
+
+/** How many K-pop seeds make an artist K-pop rather than a namesake. BTS has 44, LISA 12. */
+const KPOP_SEEDS_MIN = 3;
+
 /**
  * Where a chart song is filed, among the genres that take hits.
  *
- * Its artist's genre first: the one holding most of their seeds, which put
- * Guns N' Roses in rock (11) over pop (5) and metal (4), and every Dire Straits
- * or U2 song with the rest of theirs. Then its album's genre on Deezer. Then
- * pop, or French chanson for a French list: they are chart hits, and pop is
- * what the editors file a hit under when it is nothing more particular.
+ * Its artist's genre first (`artistGenre`). Then its album's genre on Deezer.
+ * Then pop, or French chanson for a French list: they are chart hits, and pop
+ * is what the editors file a hit under when it is nothing more particular.
  */
 export function chartGenre(
   artist: string,
@@ -849,21 +878,69 @@ export function chartGenre(
   /** Where an admin filed each artist, by normalised name: first, over any seed. */
   remembered: ReadonlyMap<string, string> = new Map()
 ): string | null {
+  const byArtist = artistGenre(artist, side, artistGenres, genreIds, remembered);
+  if (byArtist) return byArtist;
+  const byAlbum = genreOfAlbum(albumGenre, side);
+  if (byAlbum && genreIds.has(byAlbum)) return byAlbum;
+  const fallback = side === 'france' ? 'chanson-fr' : 'pop';
+  return genreIds.has(fallback) ? fallback : null;
+}
+
+/**
+ * An artist's genre among `genreIds`, or null for an artist the catalogue does
+ * not place: where an admin filed them, else the genre holding most of their
+ * seeds, which puts Guns N' Roses in rock (11) over pop (5) and metal (4), and
+ * every Dire Straits or U2 song with the rest of theirs.
+ */
+export function artistGenre(
+  artist: string,
+  side: ChartSide,
+  artistGenres: ReadonlyMap<string, ReadonlyMap<string, number>>,
+  genreIds: ReadonlySet<string>,
+  remembered: ReadonlyMap<string, string> = new Map()
+): string | null {
   const chosen = remembered.get(normalizeAnswer(artist));
   if (chosen && genreIds.has(chosen)) return chosen;
   let best: string | null = null;
   let most = 0;
   for (const [genreId, seeds] of artistGenres.get(normalizeAnswer(artist)) ?? []) {
+    // The French editors' lists hold the world's Christmas songs and the odd
+    // sampled classic: Andy Williams or Sam Cooke are not French chanson or rap.
+    if (side === 'world' && FRENCH_GENRES.has(genreId)) continue;
+    // K-pop's short names are other people's too: DAWN's two seeds are not Tony Orlando's Dawn.
+    if (genreId === 'kpop' && seeds < KPOP_SEEDS_MIN) continue;
     if (genreIds.has(genreId) && seeds > most) {
       best = genreId;
       most = seeds;
     }
   }
-  if (best) return best;
-  const byAlbum = genreOfAlbum(albumGenre, side);
-  if (byAlbum && genreIds.has(byAlbum)) return byAlbum;
-  const fallback = side === 'france' ? 'chanson-fr' : 'pop';
-  return genreIds.has(fallback) ? fallback : null;
+  return best;
+}
+
+/** Letters of French titles. Portuguese shares some, so a title with Spanish or Portuguese ones is not French. */
+const FRENCH_LETTERS = /[èêëçùûîïœàâô]/u;
+const IBERIAN_LETTERS = /[ñãõ¿¡]/u;
+/** Words of French titles that English, Spanish, Italian and Portuguese ones do not use. */
+const FRENCH_WORDS = new Set(
+  (
+    'le les du des une je elle elles nous vous ils mon mes ton tes ses pas et au aux est pour dans avec sur toi moi ' +
+    'qui ce cette ces sans tout toute tous toutes oui jamais toujours trop rien chez quand comme suis fais fait ' +
+    'amour coeur cœur soir nuit nuits jour monde vie homme femme fille filles garçon chanson petit petite temps ' +
+    'demain musique chanteur jolie beau belle'
+  ).split(' ')
+);
+
+/**
+ * Whether a title is in French, by its letters and words: "Je l'aime à mourir"
+ * or "Les Rois du monde" are, "Despacito", "La Bamba" or "Rhythm Is a Dancer"
+ * are not. For the songs of France's charts whose artist the catalogue does not
+ * place: French chanson only if they are sung in French, else pop.
+ */
+export function sungInFrench(title: string): boolean {
+  const text = title.toLowerCase();
+  if (IBERIAN_LETTERS.test(text)) return false;
+  if (FRENCH_LETTERS.test(text) || /(?:^|[^\p{L}])(?:[ldjtnms]|qu)['’]\p{L}/u.test(text)) return true;
+  return text.split(/[^\p{L}]+/u).some((word) => FRENCH_WORDS.has(word));
 }
 
 /** The year a "Top Hits" list is of, if it is one this harvest reads. */
@@ -1588,6 +1665,26 @@ export interface SeedStock {
     name: string,
     options?: { count?: number; userId?: number | null; artistId?: number }
   ): Promise<RequestResult>;
+  /**
+   * Songs an admin names, artist and title, stored as requested hits without
+   * asking Deezer anything: what an artist request cannot bring. See the body.
+   */
+  requestSongs(
+    genres: readonly SeededGenre[],
+    songs: readonly RequestedSong[],
+    options: {
+      name: string;
+      /** Which list's fallback genre: pop for the world's, French chanson for France's songs in French. */
+      side?: ChartSide;
+      /** Every song into this genre, instead of each where its artist is. */
+      genreId?: string;
+      userId?: number | null;
+      /** Every catalogue recording's `songKeys`: a song among them is not asked for again. */
+      covered?: ReadonlySet<string>;
+      /** Says what would be stored, and stores nothing. */
+      dryRun?: boolean;
+    }
+  ): SongsRequestResult;
   /** Deezer's artists for a name, to pick the one meant. Null when Deezer did not answer. */
   artistCandidates(name: string): Promise<ArtistCandidate[] | null>;
   /** Every request, newest first, with how far the fills have got. */
@@ -1850,29 +1947,7 @@ export function createSeedStock({
       return 0;
     }
 
-    const artistGenres = new Map<string, Map<string, number>>();
-    const rows = db
-      .select({ artist: blindtestSeeds.artist, genreId: blindtestSeeds.genre_id, seeds: count() })
-      .from(blindtestSeeds)
-      .where(sql`${blindtestSeeds.source} <> 'chart'`)
-      .groupBy(blindtestSeeds.artist, blindtestSeeds.genre_id)
-      .all();
-    for (const row of rows) {
-      const key = normalizeAnswer(row.artist);
-      if (!key) continue;
-      const genres = artistGenres.get(key) ?? new Map<string, number>();
-      genres.set(row.genreId, (genres.get(row.genreId) ?? 0) + row.seeds);
-      artistGenres.set(key, genres);
-    }
-
-    // An admin's "all this artist's songs go here" outranks every seed.
-    const remembered = new Map(
-      db
-        .select()
-        .from(blindtestArtistGenres)
-        .all()
-        .map((row) => [row.artist, row.genre_id])
-    );
+    const { artistGenres, remembered } = artistGenresNow();
 
     // Asked only for the artists no genre knows: a tenth of them, measured.
     const albums = new Map<number, number | null>();
@@ -1918,6 +1993,41 @@ export function createSeedStock({
     invalidateOracles();
     recordHarvest(CHARTS_HARVEST, songs.size, failed > 0 ? `partial: ${failed} request(s) failed` : null);
     return songs.size;
+  }
+
+  /**
+   * Where each artist's seeds are, by normalised name, and where an admin
+   * filed an artist: what `chartGenre` places a song by. The charts' own seeds
+   * are left out, so a chart song cannot be its own reason for a genre.
+   */
+  function artistGenresNow(): {
+    artistGenres: Map<string, Map<string, number>>;
+    remembered: Map<string, string>;
+  } {
+    const artistGenres = new Map<string, Map<string, number>>();
+    const rows = db
+      .select({ artist: blindtestSeeds.artist, genreId: blindtestSeeds.genre_id, seeds: count() })
+      .from(blindtestSeeds)
+      .where(sql`${blindtestSeeds.source} <> 'chart'`)
+      .groupBy(blindtestSeeds.artist, blindtestSeeds.genre_id)
+      .all();
+    for (const row of rows) {
+      const key = normalizeAnswer(row.artist);
+      if (!key) continue;
+      const genres = artistGenres.get(key) ?? new Map<string, number>();
+      genres.set(row.genreId, (genres.get(row.genreId) ?? 0) + row.seeds);
+      artistGenres.set(key, genres);
+    }
+
+    // An admin's "all this artist's songs go here" outranks every seed.
+    const remembered = new Map(
+      db
+        .select()
+        .from(blindtestArtistGenres)
+        .all()
+        .map((row) => [row.artist, row.genre_id])
+    );
+    return { artistGenres, remembered };
   }
 
   function harvestCharts(genres: readonly SeededGenre[]): Promise<number> {
@@ -2007,6 +2117,123 @@ export function createSeedStock({
     invalidateOracles();
     const stored = requests().find((entry) => entry.id === id);
     return stored ? { ok: true, request: stored } : { ok: false, reason: 'not-found' };
+  }
+
+  /**
+   * Songs named by an admin, stored as requested hits without Deezer.
+   *
+   * What an artist request cannot bring: an artist Deezer does not know (R.
+   * Kelly's own catalogue is not there), or the one song of an artist that is
+   * not among their top tracks (a chart's hit, a one-hit wonder's B-side). Each
+   * song goes where a chart's hit would (`chartGenre`): to its artist's genre,
+   * else to pop, or French chanson for a French list's song sung in French
+   * (Snap! topped France's chart, it is not chanson). Its video is then found
+   * the way any requested song's is, by the next fill: Wikidata's, the artist's
+   * channel, else a YouTube search.
+   *
+   * One request for each genre the list reached, under the list's name, so a
+   * hundred songs are one line to read and to cancel rather than a hundred.
+   * Nothing is stored for a song already in the catalogue or already waiting
+   * on another request, or named twice in the list.
+   */
+  function requestSongs(
+    genres: readonly SeededGenre[],
+    songs: readonly RequestedSong[],
+    options: {
+      name: string;
+      side?: ChartSide;
+      genreId?: string;
+      userId?: number | null;
+      covered?: ReadonlySet<string>;
+      dryRun?: boolean;
+    }
+  ): SongsRequestResult {
+    const genreIds = new Set(genres.filter((genre) => requestable(genre) && searchesHits(genre)).map((genre) => genre.id));
+    if (options.genreId !== undefined && !genreIds.has(options.genreId)) return { ok: false, reason: 'not-requestable' };
+
+    const { artistGenres, remembered } = artistGenresNow();
+    // Asked for already, and not searched yet: asked twice, it would be searched twice.
+    const waiting = new Set(
+      db
+        .select({ artist: blindtestSeeds.artist, title: blindtestSeeds.title })
+        .from(blindtestSeeds)
+        .where(and(eq(blindtestSeeds.source, 'request'), isNull(blindtestSeeds.searched_at)))
+        .all()
+        .flatMap((seed) => songKeys(seed.artist, seed.title))
+    );
+
+    const skipped: { song: RequestedSong; reason: SkippedSongReason }[] = [];
+    const named = new Set<string>();
+    const byGenre = new Map<string, { artist: string; title: string; year: number | null }[]>();
+    for (const song of songs.slice(0, REQUEST_SONGS_LIST_MAX)) {
+      const artist = song.artist.replace(/\s+/g, ' ').trim();
+      const title = song.title.replace(/\s+/g, ' ').trim();
+      const keys = songKeys(artist, title);
+      if (artist.length > 120 || title.length > 200 || !normalizeAnswer(artist) || !normalizeAnswer(title)) {
+        skipped.push({ song, reason: 'invalid' });
+        continue;
+      }
+      const reason: SkippedSongReason | null = keys.some((key) => named.has(key))
+        ? 'duplicate'
+        : keys.some((key) => options.covered?.has(key))
+          ? 'in-catalogue'
+          : keys.some((key) => waiting.has(key))
+            ? 'already-asked'
+            : null;
+      if (reason) {
+        skipped.push({ song, reason });
+        continue;
+      }
+      const side = options.side ?? 'world';
+      const fallback = side === 'france' && sungInFrench(title) ? 'chanson-fr' : 'pop';
+      const genreId =
+        options.genreId ??
+        artistGenre(artist, side, artistGenres, genreIds, remembered) ??
+        (genreIds.has(fallback) ? fallback : null);
+      if (!genreId) {
+        skipped.push({ song, reason: 'no-genre' });
+        continue;
+      }
+      for (const key of keys) named.add(key);
+      const year = song.year !== undefined && song.year !== null && song.year >= 1900 && song.year <= 2100 ? song.year : null;
+      byGenre.set(genreId, [...(byGenre.get(genreId) ?? []), { artist, title, year }]);
+    }
+
+    const planned = [...byGenre].map(([genreId, seeds]) => ({ genreId, songs: seeds }));
+    if (options.dryRun) return { ok: true, requests: [], planned, skipped };
+
+    const name = options.name.replace(/\s+/g, ' ').trim().slice(0, 120);
+    const ids = new Set<number>();
+    db.transaction((tx) => {
+      for (const [genreId, seeds] of byGenre) {
+        const row = tx
+          .insert(blindtestRequests)
+          .values({ genre_id: genreId, name, found_as: null, user_id: options.userId ?? null })
+          .returning({ id: blindtestRequests.id })
+          .get();
+        ids.add(row.id);
+        for (const [index, seed] of seeds.entries()) {
+          tx.insert(blindtestSeeds)
+            .values({
+              genre_id: genreId,
+              source: 'request',
+              source_key: `${row.id}:song-${index}`,
+              artist: seed.artist,
+              title: seed.title,
+              // Searched as "artist title", like a Deezer track.
+              search: '',
+              aliases: '[]',
+              year: seed.year,
+              // A hit, searched or looked up as itself: see `HIT_FAME`.
+              fame: 1
+            })
+            .onConflictDoNothing()
+            .run();
+        }
+      }
+    });
+    if (ids.size > 0) invalidateOracles();
+    return { ok: true, requests: requests().filter((entry) => ids.has(entry.id)), planned, skipped };
   }
 
   async function candidatesFor(name: string): Promise<ArtistCandidate[] | null> {
@@ -2709,6 +2936,7 @@ export function createSeedStock({
     harvestCharts,
     chartsReady,
     request,
+    requestSongs,
     artistCandidates: candidatesFor,
     requests,
     cancelRequest,

@@ -6,11 +6,14 @@ import {
   type BlindtestArtistCandidate,
   type BlindtestGaps,
   type BlindtestGenre,
-  type BlindtestPrefillStatus
+  type BlindtestPrefillStatus,
+  type BlindtestSkippedReason
 } from '../api/client';
 import { useAsync } from '../hooks/useAsync';
 import { useT } from '../i18n/locale-context';
-import { Button, Field, Input, Select } from '../ui';
+import { Button, Field, Input, Select, Textarea } from '../ui';
+
+import { readSongLines } from './song-lines';
 
 /** How many of an artist's songs a request asks for unless told otherwise. Matches the server's. */
 const DEFAULT_SONGS = 20;
@@ -41,6 +44,9 @@ export function CatalogueRequests({ genres }: { genres: readonly BlindtestGenre[
   /** Deezer's answers to the name, while the admin picks one. */
   const [candidates, setCandidates] = useState<BlindtestArtistCandidate[] | null>(null);
   const [running, setRunning] = useState(false);
+  /** What the songs-by-title box holds, filled in with the artist Deezer did not know. */
+  const [songsText, setSongsText] = useState('');
+  const [songsOpen, setSongsOpen] = useState(false);
 
   const requestable = new Set(state.data?.genres ?? []);
   const options = genres
@@ -76,8 +82,12 @@ export function CatalogueRequests({ genres }: { genres: readonly BlindtestGenre[
     setError(null);
     try {
       const { artists } = await api.blindtestArtistCandidates(name.trim());
-      if (artists.length === 0) setError(t(msg('ple.request.noArtist')));
-      else setCandidates(artists);
+      if (artists.length === 0) {
+        // Not on Deezer: the songs can still be asked for one by one, by title.
+        setError(t(msg('ple.request.noArtistSongs')));
+        setSongsText((text) => text || `${name.trim()} - `);
+        setSongsOpen(true);
+      } else setCandidates(artists);
     } catch (cause) {
       setError(cause instanceof Error ? cause.message : t(msg('ple.request.failed')));
     } finally {
@@ -220,6 +230,15 @@ export function CatalogueRequests({ genres }: { genres: readonly BlindtestGenre[
         </Button>
       )}
 
+      <SongsByTitle
+        text={songsText}
+        onTextChange={setSongsText}
+        open={songsOpen}
+        onOpenChange={setSongsOpen}
+        genre={byArtist ? chosen : undefined}
+        onAsked={state.reload}
+      />
+
       <CatalogueGaps genres={genreById} onAsked={state.reload} />
 
       {requests.length > 0 && (
@@ -250,6 +269,98 @@ export function CatalogueRequests({ genres }: { genres: readonly BlindtestGenre[
             );
           })}
         </ul>
+      )}
+    </details>
+  );
+}
+
+const SKIP_REASONS: BlindtestSkippedReason[] = ['in-catalogue', 'already-asked', 'duplicate', 'invalid', 'no-genre'];
+
+/**
+ * Songs asked for by artist and title, without Deezer: for an artist it does
+ * not know, or a song that is not among an artist's best known. Each goes to
+ * its artist's genre, or to the genre chosen in the form above; the next fill
+ * finds its video.
+ */
+function SongsByTitle({
+  text,
+  onTextChange,
+  open,
+  onOpenChange,
+  genre,
+  onAsked
+}: {
+  text: string;
+  onTextChange: (text: string) => void;
+  open: boolean;
+  onOpenChange: (open: boolean) => void;
+  genre: BlindtestGenre | undefined;
+  onAsked: () => void;
+}) {
+  const t = useT();
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const [report, setReport] = useState<string | null>(null);
+  const { songs, unreadable } = readSongLines(text);
+
+  async function submit(event: FormEvent) {
+    event.preventDefault();
+    if (songs.length === 0) return;
+    setBusy(true);
+    setError(null);
+    setReport(null);
+    try {
+      const result = await api.blindtestRequestSongs(songs, genre?.id);
+      const asked = result.requests.reduce((sum, entry) => sum + entry.seeds, 0);
+      const parts = [t(msg('ple.songs.asked', { count: asked }))];
+      for (const reason of SKIP_REASONS) {
+        const count = result.skipped.filter((entry) => entry.reason === reason).length;
+        if (count > 0) parts.push(t(msg(`ple.songs.reason.${reason}`, { count })));
+      }
+      if (unreadable > 0) parts.push(t(msg('ple.songs.unreadable', { count: unreadable })));
+      setReport(parts.join(' · '));
+      onTextChange('');
+      onAsked();
+    } catch (cause) {
+      setError(cause instanceof Error ? cause.message : t(msg('ple.request.failed')));
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  return (
+    <details
+      className="pl-requests-songs"
+      open={open}
+      onToggle={(event) => onOpenChange(event.currentTarget.open)}
+    >
+      <summary className="pl-requests-summary">{t(msg('ple.songs.title'))}</summary>
+      <p className="pl-requests-explain">{t(msg('ple.songs.explain'))}</p>
+      <form className="pl-requests-form" onSubmit={(event) => void submit(event)}>
+        <Field
+          label={genre ? `${t(msg('ple.songs.label'))} · ${genre.label}` : t(msg('ple.songs.label'))}
+          hint={unreadable > 0 ? t(msg('ple.songs.unreadable', { count: unreadable })) : undefined}
+        >
+          {({ id, describedBy }) => (
+            <Textarea
+              id={id}
+              aria-describedby={describedBy}
+              rows={5}
+              value={text}
+              placeholder="R. Kelly - Ignition (Remix)"
+              onChange={(event) => onTextChange(event.target.value)}
+            />
+          )}
+        </Field>
+        <Button type="submit" variant="primary" size="sm" busy={busy} disabled={songs.length === 0}>
+          {t(msg('ple.songs.submit'))}
+        </Button>
+      </form>
+      {report && <p className="pl-requests-status">{report}</p>}
+      {error && (
+        <p className="field-error" role="alert">
+          {error}
+        </p>
       )}
     </details>
   );

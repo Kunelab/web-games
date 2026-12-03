@@ -21,7 +21,7 @@ import {
   setLibraryGenre
 } from '../services/blindtest-genres.js';
 import { takeOpener, warmOpener } from '../services/blindtest-opener.js';
-import { REQUEST_SONGS_MAX } from '../services/blindtest-seeds.js';
+import { REQUEST_SONGS_LIST_MAX, REQUEST_SONGS_MAX } from '../services/blindtest-seeds.js';
 import { prefillCatalogue, prefillStatus } from '../services/blindtest-prefill.js';
 import { answerProposal } from '../services/blindtest-video-replace.js';
 import { catalogue } from '../services/catalogue-service.js';
@@ -499,6 +499,52 @@ const blindtestRoutes: FastifyPluginAsyncZod = async (app) => {
         return reply.code(404).send({ message: `Deezer ne connaît aucun titre de « ${name} »` });
       }
       return reply.code(503).send({ message: 'Deezer ne répond pas, réessayez dans un moment' });
+    }
+  );
+
+  /**
+   * Asks for songs by artist and title, without Deezer: for an artist Deezer
+   * does not know, or one song that is not among an artist's top tracks. Each
+   * goes to its artist's genre unless `genreId` says where; its video is found
+   * by the next fill, as any requested song's is.
+   */
+  app.post(
+    '/blindtest/requests/songs',
+    {
+      preHandler: app.requireAuth,
+      schema: {
+        body: z.object({
+          songs: z
+            .array(
+              z.object({
+                artist: z.string().trim().min(1).max(120),
+                title: z.string().trim().min(1).max(200),
+                year: z.coerce.number().int().min(1900).max(2100).nullable().optional()
+              })
+            )
+            .min(1)
+            .max(REQUEST_SONGS_LIST_MAX),
+          /** What the request is listed as. One song's own names when absent. */
+          name: z.string().trim().min(1).max(120).optional(),
+          genreId: z.string().min(1).max(40).optional(),
+          /** A French list's songs fall back to French chanson rather than pop. */
+          side: z.enum(['world', 'france']).optional()
+        })
+      }
+    },
+    async (request, reply) => {
+      if (!isAdmin(request.currentUser)) {
+        throw app.httpErrors.forbidden('Réservé à un administrateur');
+      }
+      const { songs, genreId, side } = request.body;
+      const [first] = songs;
+      const name =
+        request.body.name ?? (songs.length === 1 && first ? `${first.artist} - ${first.title}` : `${songs.length} titres`);
+      const result = await catalogue.requestSongs(songs, { name, genreId, side, userId: request.currentUser.id });
+      if (!result.ok) {
+        return reply.code(400).send({ message: `On ne peut pas demander de titres dans ce genre : ${genreId ?? ''}` });
+      }
+      return { requests: result.requests, skipped: result.skipped };
     }
   );
 

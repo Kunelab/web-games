@@ -13,6 +13,7 @@ import {
   byArtistOf,
   CHARTS,
   chartGenre,
+  sungInFrench,
   chartYear,
   channelsFor,
   compositionSeeds,
@@ -618,6 +619,38 @@ describe('the charts', () => {
     assert.equal(chartGenre("Guns N' Roses", 'world', artists, 152, genres), 'rock');
   });
 
+  it("does not put a song of the world's list in a French genre for its artist's seeds", () => {
+    const artists = new Map([
+      [
+        'andy williams',
+        new Map([
+          ['chanson-fr', 4],
+          ['rock', 1]
+        ])
+      ],
+      ['sam cooke', new Map([['rap-fr', 2]])]
+    ]);
+    assert.equal(chartGenre('Andy Williams', 'world', artists, null, genres), 'rock');
+    assert.equal(chartGenre('Sam Cooke', 'world', artists, null, genres), 'pop');
+    assert.equal(chartGenre('Andy Williams', 'france', artists, null, genres), 'chanson-fr');
+  });
+
+  it('takes a couple of K-pop seeds for a namesake, not a K-pop artist', () => {
+    const withKpop = new Set([...genres, 'kpop']);
+    const artists = new Map([
+      ['dawn', new Map([['kpop', 2]])],
+      [
+        'bts',
+        new Map([
+          ['kpop', 44],
+          ['pop', 10]
+        ])
+      ]
+    ]);
+    assert.equal(chartGenre('Dawn', 'world', artists, null, withKpop), 'pop');
+    assert.equal(chartGenre('BTS', 'world', artists, null, withKpop), 'kpop');
+  });
+
   it("files an artist where an admin put them, over the artist's seeds", () => {
     const artists = new Map([['francky vincent', new Map([['rap-fr', 10]])]]);
     const remembered = new Map([['francky vincent', 'chanson-fr']]);
@@ -641,6 +674,16 @@ describe('the charts', () => {
     assert.equal(chartGenre('Enigma', 'world', none, 132, genres), 'pop');
     assert.equal(chartGenre('Lorie', 'france', none, null, genres), 'chanson-fr');
     assert.equal(chartGenre('Lorie', 'france', none, null, new Set(['rock'])), null);
+  });
+
+  it('tells a title in French from one in English, Spanish, Portuguese or Italian', () => {
+    for (const title of ['Je l’aime à mourir', 'Les Rois du monde', 'Garçon', "T'en va pas", 'Dur dur d’être bébé!', 'Elle']) {
+      assert.equal(sungInFrench(title), true, title);
+    }
+    const others = ['Rhythm Is a Dancer', 'Despacito', 'La Bamba', 'Ai Se Eu Te Pego!', 'Coração', 'Con te partirò', "Don't Stop"];
+    for (const title of others) {
+      assert.equal(sungInFrench(title), false, title);
+    }
   });
 });
 
@@ -1020,6 +1063,176 @@ describe('an admin request', () => {
     assert.deepEqual(stock.requests(), []);
     assert.equal(db.select().from(blindtestSeeds).all().length, 0);
     assert.ok(!stock.cancelRequest(result.request.id));
+  });
+});
+
+describe('songs asked for by name', () => {
+  const GENRES: SeededGenre[] = [
+    ...['pop', 'rock', 'chanson-fr', 'rap-us'].map(
+      (id): SeededGenre => ({
+        id,
+        answerShape: 'artist-title',
+        seeds: [{ kind: 'deezer', playlistQueries: [], titleMatch: /x/ }]
+      })
+    ),
+    { id: 'films', answerShape: 'work', seeds: [{ kind: 'anilist' }] }
+  ];
+
+  /** A stock whose Deezer fails the test if it is asked anything: these requests never ask it. */
+  function stockOver(db: ReturnType<typeof openDb>['db']) {
+    const never = async (): Promise<unknown> => {
+      throw new Error('Deezer was asked');
+    };
+    return createSeedStock({
+      sources: {
+        deezer: {
+          searchPlaylists: never,
+          userPlaylists: never,
+          playlistTracks: never,
+          album: never,
+          searchArtists: never,
+          artistTop: never
+        },
+        anilist: async () => null,
+        sparql: async () => null
+      },
+      db,
+      clock: { now: () => Date.parse('2026-12-03T12:00:00Z') }
+    });
+  }
+
+  function requested(db: ReturnType<typeof openDb>['db']) {
+    return db
+      .select()
+      .from(blindtestSeeds)
+      .where(eq(blindtestSeeds.source, 'request'))
+      .all()
+      .map((row) => [row.genre_id, row.artist, row.title, row.year, row.fame, row.search] as const)
+      .sort();
+  }
+
+  it("files each song as a hit in its artist's genre, else pop, one request per genre", () => {
+    const { db } = openDb(':memory:');
+    db.insert(blindtestSeeds)
+      .values({ genre_id: 'rock', source: 'deezer', source_key: '1', artist: 'Steely Dan', title: 'Do It Again' })
+      .run();
+    const stock = stockOver(db);
+
+    const result = stock.requestSongs(
+      GENRES,
+      [
+        { artist: 'Steely Dan', title: 'Reelin’ in the Years', year: 1973 },
+        { artist: 'R. Kelly', title: 'Ignition (Remix)', year: 2003 },
+        { artist: 'Los del Río', title: 'Macarena' }
+      ],
+      { name: 'Billboard', userId: 1 }
+    );
+
+    assert.ok(result.ok);
+    assert.deepEqual(result.skipped, []);
+    assert.deepEqual(
+      result.requests.map((entry) => [entry.genreId, entry.name, entry.foundAs, entry.seeds, entry.waiting]).sort(),
+      [
+        ['pop', 'Billboard', null, 2, 2],
+        ['rock', 'Billboard', null, 1, 1]
+      ]
+    );
+    assert.deepEqual(requested(db), [
+      ['pop', 'Los del Río', 'Macarena', null, 1, ''],
+      ['pop', 'R. Kelly', 'Ignition (Remix)', 2003, 1, ''],
+      ['rock', 'Steely Dan', 'Reelin’ in the Years', 1973, 1, '']
+    ]);
+    assert.deepEqual(stock.requestedGenres(), new Set(['pop', 'rock']));
+  });
+
+  it('says where a dry run would file the songs, and stores nothing', () => {
+    const { db } = openDb(':memory:');
+    const stock = stockOver(db);
+
+    const result = stock.requestSongs(GENRES, [{ artist: 'Lorie', title: 'Près de moi', year: 2001 }], {
+      name: 'Top 50',
+      side: 'france',
+      dryRun: true
+    });
+
+    assert.deepEqual(result, {
+      ok: true,
+      requests: [],
+      planned: [{ genreId: 'chanson-fr', songs: [{ artist: 'Lorie', title: 'Près de moi', year: 2001 }] }],
+      skipped: []
+    });
+    assert.deepEqual(requested(db), []);
+    assert.deepEqual(stock.requests(), []);
+  });
+
+  it('falls back to French chanson for a French list song sung in French, and files everything where it is told', () => {
+    const { db } = openDb(':memory:');
+    const stock = stockOver(db);
+
+    const top50 = [
+      { artist: 'Lorie', title: 'Près de moi' },
+      // A French No. 1 in English, by an artist the catalogue does not place: a hit, not chanson.
+      { artist: 'Snap!', title: 'Rhythm Is a Dancer' }
+    ];
+    assert.ok(stock.requestSongs(GENRES, top50, { name: 'Top 50', side: 'france' }).ok);
+    assert.ok(stock.requestSongs(GENRES, [{ artist: 'Kyo', title: 'Le Chemin' }], { name: 'Rock', genreId: 'rock' }).ok);
+
+    assert.deepEqual(
+      requested(db).map(([genre, artist]) => [genre, artist]),
+      [
+        ['chanson-fr', 'Lorie'],
+        ['pop', 'Snap!'],
+        ['rock', 'Kyo']
+      ]
+    );
+    // Not a genre of songs: a work's.
+    assert.deepEqual(stock.requestSongs(GENRES, [{ artist: 'Kyo', title: 'Dernière danse' }], { name: 'x', genreId: 'films' }), {
+      ok: false,
+      reason: 'not-requestable'
+    });
+  });
+
+  it('stores nothing for a song already in the catalogue, already asked for, named twice, or unnameable', () => {
+    const { db } = openDb(':memory:');
+    const stock = stockOver(db);
+    assert.ok(stock.requestSongs(GENRES, [{ artist: 'Wham!', title: 'Last Christmas' }], { name: 'first' }).ok);
+
+    const result = stock.requestSongs(
+      GENRES,
+      [
+        { artist: 'Wham!', title: 'Last Christmas (Single Version)' },
+        { artist: 'Queen', title: 'Bohemian Rhapsody' },
+        { artist: 'The Bee Gees', title: "Stayin' Alive" },
+        { artist: 'Bee Gees', title: "Stayin' Alive" },
+        { artist: '¥$', title: 'Carnival' },
+        { artist: 'Nena', title: '99 Luftballons' }
+      ],
+      { name: 'second', covered: new Set(songKeys('Queen', 'Bohemian Rhapsody')) }
+    );
+
+    assert.ok(result.ok);
+    assert.deepEqual(
+      result.skipped.map(({ song, reason }) => [song.artist, reason]),
+      [
+        ['Wham!', 'already-asked'],
+        ['Queen', 'in-catalogue'],
+        ['Bee Gees', 'duplicate'],
+        ['¥$', 'invalid']
+      ]
+    );
+    assert.deepEqual(
+      requested(db).map(([, artist, title]) => `${artist} - ${title}`),
+      ['Nena - 99 Luftballons', "The Bee Gees - Stayin' Alive", 'Wham! - Last Christmas']
+    );
+
+    // Nothing left to ask: no request at all, not an empty one.
+    const again = stock.requestSongs(GENRES, [{ artist: 'Nena', title: '99 Luftballons' }], { name: 'third' });
+    assert.ok(again.ok);
+    assert.deepEqual(again.requests, []);
+    assert.deepEqual(
+      stock.requests().map((entry) => entry.name),
+      ['second', 'first']
+    );
   });
 });
 

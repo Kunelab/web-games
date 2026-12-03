@@ -90,8 +90,11 @@ import {
   videosFor,
   type GenreOracle,
   type ArtistCandidate,
+  type ChartSide,
+  type RequestedSong,
   type RequestResult,
   type Seed,
+  type SongsRequestResult,
   type SeedRequest,
   type SeedIndex,
   type SeedSearch,
@@ -1609,6 +1612,15 @@ export interface Catalogue {
     name: string,
     options?: { count?: number; userId?: number | null; artistId?: number }
   ): Promise<RequestResult>;
+  /**
+   * Songs asked for by artist and title, without Deezer, each into the genre
+   * its artist is in. A song the catalogue already holds is left out. See the
+   * stock's `requestSongs`.
+   */
+  requestSongs(
+    songs: readonly RequestedSong[],
+    options: { name: string; side?: ChartSide; genreId?: string; userId?: number | null; dryRun?: boolean }
+  ): Promise<SongsRequestResult>;
   /** Deezer's artists for a name, to pick the one a request means. Null when Deezer did not answer. */
   artistCandidates(name: string): Promise<ArtistCandidate[] | null>;
   /** Every request, newest first, with how far the fills have got. */
@@ -2705,6 +2717,12 @@ export function createCatalogue({ sources, db, clock, budget: dailyBudget }: Cat
       const genre = genreById.get(genreId);
       return genre ? stock.request(genre, name, options) : Promise.resolve({ ok: false, reason: 'not-requestable' });
     },
+    requestSongs: async (songs, options) =>
+      stock.requestSongs(
+        GENRES.filter((genre) => !genre.facetOf),
+        songs,
+        { ...options, covered: await librarySongKeysIn(db) }
+      ),
     artistCandidates: (name) => stock.artistCandidates(name),
     requests: () => stock.requests(),
     cancelRequest: (id) => stock.cancelRequest(id),

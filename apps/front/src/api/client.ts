@@ -680,6 +680,16 @@ export const api = {
       method: 'POST',
       body: { genreId, name, ...(count ? { count } : {}), ...(artistId ? { artistId } : {}) }
     }),
+  /**
+   * Asks for songs by artist and title, without Deezer: each into its artist's
+   * genre, or `genreId`. Songs already in the catalogue or asked for come back
+   * in `skipped`.
+   */
+  blindtestRequestSongs: (songs: { artist: string; title: string }[], genreId?: string) =>
+    request<{ requests: BlindtestRequest[]; skipped: { song: { artist: string; title: string }; reason: BlindtestSkippedReason }[] }>(
+      '/blindtest/requests/songs',
+      { method: 'POST', body: { songs, ...(genreId ? { genreId } : {}) } }
+    ),
   /** Deezer's artists for a name, to pick from before asking. */
   blindtestArtistCandidates: (name: string) =>
     request<{ artists: BlindtestArtistCandidate[] }>(`/blindtest/requests/artists?name=${encodeURIComponent(name)}`),
@@ -694,6 +704,9 @@ export const api = {
     request<{ cancelled: boolean }>(`/blindtest/requests/${id}`, { method: 'DELETE' }),
   mafiaMe: () => request<MafiaCareer>('/mafia/me')
 };
+
+/** Why a song asked for by title was not stored. See `SkippedSongReason` on the server. */
+export type BlindtestSkippedReason = 'invalid' | 'duplicate' | 'in-catalogue' | 'already-asked' | 'no-genre';
 
 /** An admin's ask for more of an artist or a work. See `BlindtestRequests` on the server. */
 export interface BlindtestRequest {
