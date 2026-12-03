@@ -172,6 +172,8 @@ export interface Seed {
   videosFrom?: VideosFrom;
   /** Asked for by an admin, and planned before the rest of its genre. See `BlindtestRequests`. */
   requested?: boolean;
+  /** The request it was asked in, for its place in the queue. See `queueOrder`. */
+  request?: number;
 }
 
 export type VideosFrom = 'wikidata' | 'channel';
@@ -717,6 +719,8 @@ export interface RequestedSong {
   title: string;
   /** When the list knows it: a chart's says when the song charted. */
   year?: number | null;
+  /** Which chart it comes from, over the list's: a French No. 1 in a list of the world's. */
+  side?: ChartSide;
 }
 
 /** Why a song of a list was not stored. */
@@ -733,7 +737,7 @@ export type SongsRequestResult =
     }
   | { ok: false; reason: 'not-requestable' };
 
-/** The most songs one list may name; a longer one is sent in parts. */
+/** The most songs the admin route takes in one list. The script files a chart's thousands at once. */
 export const REQUEST_SONGS_LIST_MAX = 1000;
 
 /**
@@ -1335,6 +1339,7 @@ function toSeed(row: {
   videos: string | null;
   videos_from: string | null;
   source?: string;
+  source_key?: string;
 }): Seed {
   return {
     id: row.id,
@@ -1346,8 +1351,27 @@ function toSeed(row: {
     fame: row.fame,
     ...(row.videos ? { videos: parseAliases(row.videos) } : {}),
     ...(row.videos_from === 'wikidata' || row.videos_from === 'channel' ? { videosFrom: row.videos_from } : {}),
-    ...(row.source === 'request' ? { requested: true } : {})
+    ...(row.source === 'request'
+      ? { requested: true, ...(row.source_key ? { request: requestIdOf(row.source_key) } : {}) }
+      : {})
   };
+}
+
+/** The request a seed belongs to, from its key: `12:3135556` is request 12's. */
+function requestIdOf(sourceKey: string): number {
+  return Number(sourceKey.slice(0, sourceKey.indexOf(':')));
+}
+
+/**
+ * Requested songs in the order they are searched: the newest request first,
+ * then each request's songs in the order its list named them. So a list of a
+ * thousand songs, sorted by what matters most, is worked through from its top,
+ * a few each night, and an artist asked for since goes before what is left of it.
+ */
+export function queueOrder(left: { seeds: Seed[] }, right: { seeds: Seed[] }): number {
+  const request = (song: { seeds: Seed[] }) => Math.max(...song.seeds.map((seed) => seed.request ?? 0));
+  const listed = (song: { seeds: Seed[] }) => Math.min(...song.seeds.map((seed) => seed.id));
+  return request(right) - request(left) || listed(left) - listed(right);
 }
 
 /**
@@ -1447,15 +1471,17 @@ function planHits(
   const videosOf = (song: { seeds: Seed[] }) =>
     [...new Set(song.seeds.flatMap((seed) => seed.videos ?? []))].slice(0, VIDEOS_PER_SONG);
   const weight = (song: { lead: Seed }) => fameWeight(song.lead.fame, window);
+  // What an admin asked for goes in the order asked, the rest by a draw weighted by fame.
+  const queued = seeds.every((seed) => seed.requested);
+  const pick = <T extends { lead: Seed; seeds: Seed[] }>(from: T[], count: number): T[] =>
+    queued ? [...from].sort(queueOrder).slice(0, Math.max(0, count)) : weightedSample(from, count, weight, random);
   const songs = [...bySong.values()];
   const hint = (chunk: { lead: Seed }[]) => chunk.map((song) => `${song.lead.artist} - ${song.lead.title}`).join(', ');
 
   const plan: SeedSearch[] = [];
-  const known = weightedSample(
+  const known = pick(
     songs.filter((song) => videosOf(song).length > 0),
-    searches * HITS_PER_LOOKUP,
-    weight,
-    random
+    searches * HITS_PER_LOOKUP
   );
   for (let index = 0; index < known.length; index += HITS_PER_LOOKUP) {
     const chunk = known.slice(index, index + HITS_PER_LOOKUP);
@@ -1469,11 +1495,9 @@ function planHits(
     });
   }
 
-  const chosen = weightedSample(
+  const chosen = pick(
     songs.filter((song) => videosOf(song).length === 0),
-    (searches - plan.length) * HITS_PER_SEARCH,
-    weight,
-    random
+    (searches - plan.length) * HITS_PER_SEARCH
   );
   for (let index = 0; index < chosen.length; index += HITS_PER_SEARCH) {
     const chunk = chosen.slice(index, index + HITS_PER_SEARCH);
@@ -2148,8 +2172,11 @@ export function createSeedStock({
       dryRun?: boolean;
     }
   ): SongsRequestResult {
-    const genreIds = new Set(genres.filter((genre) => requestable(genre) && searchesHits(genre)).map((genre) => genre.id));
-    if (options.genreId !== undefined && !genreIds.has(options.genreId)) return { ok: false, reason: 'not-requestable' };
+    const genreIds = new Set(
+      genres.filter((genre) => requestable(genre) && searchesHits(genre)).map((genre) => genre.id)
+    );
+    if (options.genreId !== undefined && !genreIds.has(options.genreId))
+      return { ok: false, reason: 'not-requestable' };
 
     const { artistGenres, remembered } = artistGenresNow();
     // Asked for already, and not searched yet: asked twice, it would be searched twice.
@@ -2165,7 +2192,7 @@ export function createSeedStock({
     const skipped: { song: RequestedSong; reason: SkippedSongReason }[] = [];
     const named = new Set<string>();
     const byGenre = new Map<string, { artist: string; title: string; year: number | null }[]>();
-    for (const song of songs.slice(0, REQUEST_SONGS_LIST_MAX)) {
+    for (const song of songs) {
       const artist = song.artist.replace(/\s+/g, ' ').trim();
       const title = song.title.replace(/\s+/g, ' ').trim();
       const keys = songKeys(artist, title);
@@ -2184,7 +2211,7 @@ export function createSeedStock({
         skipped.push({ song, reason });
         continue;
       }
-      const side = options.side ?? 'world';
+      const side = song.side ?? options.side ?? 'world';
       const fallback = side === 'france' && sungInFrench(title) ? 'chanson-fr' : 'pop';
       const genreId =
         options.genreId ??
@@ -2195,7 +2222,8 @@ export function createSeedStock({
         continue;
       }
       for (const key of keys) named.add(key);
-      const year = song.year !== undefined && song.year !== null && song.year >= 1900 && song.year <= 2100 ? song.year : null;
+      const year =
+        song.year !== undefined && song.year !== null && song.year >= 1900 && song.year <= 2100 ? song.year : null;
       byGenre.set(genreId, [...(byGenre.get(genreId) ?? []), { artist, title, year }]);
     }
 
@@ -2242,9 +2270,6 @@ export function createSeedStock({
     const found = await sources.deezer.searchArtists(asked);
     return found === null ? null : artistCandidates(found);
   }
-
-  /** The request a seed belongs to, from its key: `12:3135556` is request 12's. */
-  const requestIdOf = (sourceKey: string) => Number(sourceKey.slice(0, sourceKey.indexOf(':')));
 
   function requests(): SeedRequest[] {
     const seeds = db
@@ -2551,7 +2576,8 @@ export function createSeedStock({
         fame: blindtestSeeds.fame,
         videos: blindtestSeeds.videos,
         videos_from: blindtestSeeds.videos_from,
-        source: blindtestSeeds.source
+        source: blindtestSeeds.source,
+        source_key: blindtestSeeds.source_key
       })
       .from(blindtestSeeds)
       .where(

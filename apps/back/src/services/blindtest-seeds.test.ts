@@ -498,6 +498,33 @@ describe("planFromSeeds with hits' videos known", () => {
     assert.equal(searched?.videoIds, undefined);
     assert.deepEqual(more, []);
   });
+
+  it("takes what was asked for in the queue's order, the newest request first, never by a draw", () => {
+    const asked = (id: number, request: number, title: string, videos?: string[]) =>
+      seed(id, 'Artist', title, 1, { requested: true, request, ...(videos ? { videos } : {}) });
+    // Request 7, a chart list in its order; request 9, asked for since.
+    const seeds = [
+      ...Array.from({ length: 30 }, (_, index) => asked(100 + index, 7, `Listed ${index + 1}`, [])),
+      asked(300, 9, 'Since', []),
+      asked(99, 7, 'Known', ['knownvideo1'])
+    ];
+
+    // A draw that would take the last songs, were it a draw.
+    const [looked, first, second] = planFromSeeds(rock, seeds, 3, undefined, () => 0.999);
+
+    assert.deepEqual(
+      looked?.seeds.map((entry) => entry.title),
+      ['Known']
+    );
+    assert.deepEqual(
+      first?.seeds.map((entry) => entry.title),
+      ['Since', 'Listed 1', 'Listed 2', 'Listed 3']
+    );
+    assert.deepEqual(
+      second?.seeds.map((entry) => entry.title),
+      ['Listed 4', 'Listed 5', 'Listed 6', 'Listed 7']
+    );
+  });
 });
 
 describe('videoIndex', () => {
@@ -677,10 +704,25 @@ describe('the charts', () => {
   });
 
   it('tells a title in French from one in English, Spanish, Portuguese or Italian', () => {
-    for (const title of ['Je l’aime à mourir', 'Les Rois du monde', 'Garçon', "T'en va pas", 'Dur dur d’être bébé!', 'Elle']) {
+    for (const title of [
+      'Je l’aime à mourir',
+      'Les Rois du monde',
+      'Garçon',
+      "T'en va pas",
+      'Dur dur d’être bébé!',
+      'Elle'
+    ]) {
       assert.equal(sungInFrench(title), true, title);
     }
-    const others = ['Rhythm Is a Dancer', 'Despacito', 'La Bamba', 'Ai Se Eu Te Pego!', 'Coração', 'Con te partirò', "Don't Stop"];
+    const others = [
+      'Rhythm Is a Dancer',
+      'Despacito',
+      'La Bamba',
+      'Ai Se Eu Te Pego!',
+      'Coração',
+      'Con te partirò',
+      "Don't Stop"
+    ];
     for (const title of others) {
       assert.equal(sungInFrench(title), false, title);
     }
@@ -1068,13 +1110,11 @@ describe('an admin request', () => {
 
 describe('songs asked for by name', () => {
   const GENRES: SeededGenre[] = [
-    ...['pop', 'rock', 'chanson-fr', 'rap-us'].map(
-      (id): SeededGenre => ({
-        id,
-        answerShape: 'artist-title',
-        seeds: [{ kind: 'deezer', playlistQueries: [], titleMatch: /x/ }]
-      })
-    ),
+    ...['pop', 'rock', 'chanson-fr', 'rap-us'].map((id): SeededGenre => ({
+      id,
+      answerShape: 'artist-title',
+      seeds: [{ kind: 'deezer', playlistQueries: [], titleMatch: /x/ }]
+    })),
     { id: 'films', answerShape: 'work', seeds: [{ kind: 'anilist' }] }
   ];
 
@@ -1175,21 +1215,34 @@ describe('songs asked for by name', () => {
       { artist: 'Snap!', title: 'Rhythm Is a Dancer' }
     ];
     assert.ok(stock.requestSongs(GENRES, top50, { name: 'Top 50', side: 'france' }).ok);
-    assert.ok(stock.requestSongs(GENRES, [{ artist: 'Kyo', title: 'Le Chemin' }], { name: 'Rock', genreId: 'rock' }).ok);
+    assert.ok(
+      stock.requestSongs(GENRES, [{ artist: 'Kyo', title: 'Le Chemin' }], { name: 'Rock', genreId: 'rock' }).ok
+    );
+    // A list of both charts says each song's own.
+    const charts = [
+      { artist: 'Jordy', title: "Dur dur d'être bébé!", side: 'france' as const },
+      { artist: 'Ilona', title: 'Un monde parfait' }
+    ];
+    assert.ok(stock.requestSongs(GENRES, charts, { name: 'Charts', side: 'world' }).ok);
 
     assert.deepEqual(
       requested(db).map(([genre, artist]) => [genre, artist]),
       [
+        ['chanson-fr', 'Jordy'],
         ['chanson-fr', 'Lorie'],
+        ['pop', 'Ilona'],
         ['pop', 'Snap!'],
         ['rock', 'Kyo']
       ]
     );
     // Not a genre of songs: a work's.
-    assert.deepEqual(stock.requestSongs(GENRES, [{ artist: 'Kyo', title: 'Dernière danse' }], { name: 'x', genreId: 'films' }), {
-      ok: false,
-      reason: 'not-requestable'
-    });
+    assert.deepEqual(
+      stock.requestSongs(GENRES, [{ artist: 'Kyo', title: 'Dernière danse' }], { name: 'x', genreId: 'films' }),
+      {
+        ok: false,
+        reason: 'not-requestable'
+      }
+    );
   });
 
   it('stores nothing for a song already in the catalogue, already asked for, named twice, or unnameable', () => {
