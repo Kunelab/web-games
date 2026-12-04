@@ -1,5 +1,13 @@
 import type { ChartSide, RequestedSong } from '../services/blindtest-seeds.js';
 
+/** How a list is read: whose fallback genre, and which of a chart's ranks. */
+export interface ListOptions {
+  /** Every song's side, over the list's own. */
+  side?: ChartSide;
+  /** Only the songs ranked this high in their best year, both ends included: 1 to 25 is each year's top 25. */
+  ranks?: { from: number; to: number };
+}
+
 /**
  * The songs of a list to ask for, in the order they should be searched.
  *
@@ -7,14 +15,16 @@ import type { ChartSide, RequestedSong } from '../services/blindtest-seeds.js';
  * the list's order, or chart rows (`[{ "songName", "artistName", "dateTop50",
  * "positionInTop50", "isInKune", "chart"? }]`, `chart` "US" or "FR"), taken
  * once a song and sorted by `yearlyRanks`, leaving out the ones marked
- * `isInKune`.
+ * `isInKune`. Only chart rows have ranks to keep.
  */
-export function songList(raw: unknown, side?: ChartSide): RequestedSong[] {
+export function songList(raw: unknown, options: ListOptions = {}): RequestedSong[] {
   if (!Array.isArray(raw)) throw new Error('the list is not a JSON array');
   const rows = raw as Record<string, unknown>[];
+  const { side } = options;
   if (rows.every((row) => typeof row.songName === 'string' && typeof row.artistName === 'string')) {
-    return yearlyRanks(rows.map(chartRow), side);
+    return yearlyRanks(rows.map(chartRow), options);
   }
+  if (options.ranks) throw new Error('only a list of chart rows has ranks');
   return rows
     .filter((row) => text(row.artist).trim() && text(row.title).trim())
     .map((row) => ({
@@ -77,9 +87,10 @@ function before(left: Place, right: Place): number {
  * A song's year in a chart is ranked by its months there, each worth more the
  * higher it stood (`TOP` less its position), and it takes its best rank of any
  * year and chart. Within a rank the years go in order, the US chart before the
- * French one. A song on Kune keeps its place in its year, and is left out.
+ * French one. A song on Kune keeps its place in its year, and is left out, and
+ * so does one outside `ranks`: its rank is still its year's.
  */
-export function yearlyRanks(rows: readonly ChartRow[], side?: ChartSide): RequestedSong[] {
+export function yearlyRanks(rows: readonly ChartRow[], { side, ranks }: ListOptions = {}): RequestedSong[] {
   interface Song {
     artist: string;
     title: string;
@@ -129,6 +140,7 @@ export function yearlyRanks(rows: readonly ChartRow[], side?: ChartSide): Reques
 
   return [...songs.values()]
     .filter((song): song is Song & { best: Place } => !song.inKune && song.best !== null)
+    .filter((song) => !ranks || (song.best.rank >= ranks.from && song.best.rank <= ranks.to))
     .sort((left, right) => before(left.best, right.best))
     .map((song) => ({
       artist: song.artist,

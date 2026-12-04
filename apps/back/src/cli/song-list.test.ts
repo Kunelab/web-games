@@ -70,6 +70,23 @@ describe('yearlyRanks', () => {
   });
 });
 
+describe('ranks', () => {
+  it("keeps a band of each year's ranks, ranked among the whole year", () => {
+    const rows = [
+      row('One', 'First', '1980-01', 1),
+      row('Two', 'Second', '1980-01', 2),
+      row('Three', 'Third', '1980-01', 3, { inKune: true }),
+      row('Four', 'Fourth', '1980-01', 4),
+      row('Five', 'First of 1981', '1981-01', 1)
+    ];
+    const titles = (from: number, to: number) => yearlyRanks(rows, { ranks: { from, to } }).map((song) => song.title);
+
+    assert.deepEqual(titles(1, 2), ['First', 'First of 1981', 'Second']);
+    // Third is on Kune and still holds No. 3 of 1980.
+    assert.deepEqual(titles(3, 4), ['Fourth']);
+  });
+});
+
 describe('songList', () => {
   it('reads chart rows, and plain songs in their order', () => {
     const chart = [
@@ -89,7 +106,7 @@ describe('songList', () => {
           { artist: 'Z', title: 'Last' },
           { artist: 'A', title: 'First', year: 1999 }
         ],
-        'france'
+        { side: 'france' }
       ),
       [
         { artist: 'Z', title: 'Last', year: null, side: 'france' },
@@ -97,6 +114,7 @@ describe('songList', () => {
       ]
     );
     assert.throws(() => songList({}), /not a JSON array/);
+    assert.throws(() => songList([{ artist: 'A', title: 'B' }], { ranks: { from: 1, to: 25 } }), /chart rows/);
   });
 });
 

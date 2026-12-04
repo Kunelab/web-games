@@ -29,8 +29,10 @@ import { songList } from './song-list.js';
  * queued in its order, or chart rows (`[{ "songName", "artistName",
  * "dateTop50", "positionInTop50", "isInKune", "chart"? }]`, `chart` "US" or
  * "FR"), queued every year's No. 1 first, then every year's No. 2, and so on
- * (see `yearlyRanks`), leaving out the ones marked `isInKune`. Songs the
- * catalogue holds, or that wait on another request, are left out either way.
+ * (see `yearlyRanks`), leaving out the ones marked `isInKune`; `--ranks 1-25`
+ * keeps each year's top 25, and `--ranks 26-50` asks for the next ones later.
+ * Songs the catalogue holds, or that wait on another request, are left out
+ * either way.
  */
 
 interface Options {
@@ -40,10 +42,11 @@ interface Options {
   name: string;
   genreId: string | undefined;
   side: ChartSide | undefined;
+  ranks: { from: number; to: number } | undefined;
 }
 
 const USAGE =
-  'usage: blindtest-request-songs <list.json> [--write] [--limit <n>] [--name <label>] [--genre <id>] [--side world|france]';
+  'usage: blindtest-request-songs <list.json> [--write] [--limit <n>] [--ranks <from>-<to>] [--name <label>] [--genre <id>] [--side world|france]';
 
 function parseOptions(argv: string[]): Options {
   const options: Options = {
@@ -52,7 +55,8 @@ function parseOptions(argv: string[]): Options {
     limit: Number.POSITIVE_INFINITY,
     name: 'Titres demandés',
     genreId: undefined,
-    side: undefined
+    side: undefined,
+    ranks: undefined
   };
   for (let index = 0; index < argv.length; index += 1) {
     const flag = argv[index] ?? '';
@@ -60,7 +64,11 @@ function parseOptions(argv: string[]): Options {
     else if (flag === '--limit') options.limit = Number(argv[++index]);
     else if (flag === '--name') options.name = argv[++index] ?? '';
     else if (flag === '--genre') options.genreId = argv[++index];
-    else if (flag === '--side') {
+    else if (flag === '--ranks') {
+      const [, from, to] = /^(\d+)-(\d+)$/.exec(argv[++index] ?? '') ?? [];
+      if (!from || !to || Number(from) < 1 || Number(from) > Number(to)) fail('--ranks takes two ranks, like 1-25');
+      options.ranks = { from: Number(from), to: Number(to) };
+    } else if (flag === '--side') {
       const side = argv[++index];
       if (side !== 'world' && side !== 'france') fail('--side takes world or france');
       options.side = side;
@@ -84,7 +92,10 @@ async function main(): Promise<void> {
   const options = parseOptions(process.argv.slice(2));
   let songs: RequestedSong[];
   try {
-    songs = songList(JSON.parse(readFileSync(options.file, 'utf8')), options.side).slice(0, options.limit);
+    songs = songList(JSON.parse(readFileSync(options.file, 'utf8')), {
+      side: options.side,
+      ranks: options.ranks
+    }).slice(0, options.limit);
   } catch (error) {
     fail(`${options.file}: ${error instanceof Error ? error.message : String(error)}`);
   }
