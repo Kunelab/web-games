@@ -190,7 +190,8 @@ export const COLUMNS: Record<string, Labels> = {
     videos: 'scrub',
     videos_from: 'show',
     created_at: 'show',
-    duration: 'show'
+    duration: 'show',
+    queue_position: 'show'
   },
 
   // What the app was before the media table, kept as the migration left it.

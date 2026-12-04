@@ -303,7 +303,17 @@ export async function prefillCatalogue(
     report.fillingSince = new Date().toISOString();
     rounds: for (;;) {
       let searched = false;
-      for (const genre of genres) {
+      /**
+       * What was asked for goes by the queue, whatever its genre: each turn to
+       * the genre whose next song comes first (`queueOrder`), so a chart's every
+       * No. 1 is filed before any No. 2. The other runs share the turns out.
+       */
+      const heads = mode === 'requests' ? catalogue.queueHeads() : null;
+      const head = (genre: { id: string }) => heads?.get(genre.id) ?? Number.POSITIVE_INFINITY;
+      const turn = heads
+        ? [...genres].sort((left, right) => (head(left) < head(right) ? -1 : head(left) > head(right) ? 1 : 0))
+        : genres;
+      for (const genre of turn) {
         if (done.has(genre.id)) continue;
         if (quotaDay() !== day) {
           report.stopped = 'the quota day ended';
@@ -338,6 +348,8 @@ export async function prefillCatalogue(
         const added = (await libraryVideoCodes()).size - before;
         report.saved += added;
         report.byGenre[genre.id] = (report.byGenre[genre.id] ?? 0) + added;
+        // One step, then the queue's head again: it may have moved to another genre.
+        if (heads) continue rounds;
       }
       if (!searched) {
         report.stopped ||=

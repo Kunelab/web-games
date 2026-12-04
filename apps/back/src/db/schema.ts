@@ -636,6 +636,12 @@ export const blindtestSeeds = sqliteTable(
     videos: text('videos'),
     /** Where they came from: `wikidata`, whose video of the song is filed without the model, or `channel`. */
     videos_from: text('videos_from'),
+    /**
+     * A listed song's place in the queue of requested songs, the lowest first in
+     * every genre at once: a chart's No. 1s, then its No. 2s. Set by the request
+     * script, null for what an admin asks from the page. See `queueOrder`.
+     */
+    queue_position: integer('queue_position'),
     created_at: text('created_at').default(now)
   },
   (table) => [

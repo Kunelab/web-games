@@ -15,11 +15,13 @@ import { songList } from './song-list.js';
  * songs of a list instead, each as a requested hit in its artist's genre (else
  * pop, or French chanson for a French song sung in French), one request a genre.
  *
- * The nights work through them in the list's order (`queueOrder`): the songs
- * whose videos Wikidata or the artist's channel give, which cost no search,
- * then the others, `BLINDTEST_REQUEST_SEARCHES` YouTube searches a night. The
- * night of the monthly refresh runs the refresh first and gives the queue only
- * what is left of the day's searches.
+ * They join the queue of listed songs, after what is already in it, and the
+ * nights work through it strictly in its order, whatever the genre
+ * (`queueOrder`): each song looked up when Wikidata or its artist's channel has
+ * its video, else searched, `BLINDTEST_REQUEST_SEARCHES` YouTube searches a
+ * night. What an admin asks from the page goes first. The night of the monthly
+ * refresh runs the refresh first and gives the queue only what is left of the
+ * day's searches.
  *
  *   pnpm --filter back blindtest:request-songs songs.json                 # what would be asked
  *   pnpm --filter back blindtest:request-songs songs.json --write --name "Charts 1960-2026"
@@ -109,7 +111,8 @@ async function main(): Promise<void> {
     side: options.side,
     genreId: options.genreId,
     userId: null,
-    dryRun: !options.write
+    dryRun: !options.write,
+    queue: true
   });
   if (!result.ok) fail(`not a genre songs can be asked in: ${options.genreId ?? ''}`);
 
@@ -130,8 +133,8 @@ async function main(): Promise<void> {
   }
   if (options.write) {
     console.log(
-      `\n${result.requests.length} requests made, one a genre. The nights search them from the top of the list, ` +
-        'the newest request first; the admin requests page shows how far they are.'
+      `\n${result.requests.length} requests made, one a genre, queued after what was already queued. ` +
+        'The nights take them from the top of the list; the admin requests page shows how far they are.'
     );
   } else {
     console.log('\nDry run: nothing stored. Again with --write to ask for them.');

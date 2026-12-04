@@ -1619,7 +1619,15 @@ export interface Catalogue {
    */
   requestSongs(
     songs: readonly RequestedSong[],
-    options: { name: string; side?: ChartSide; genreId?: string; userId?: number | null; dryRun?: boolean }
+    options: {
+      name: string;
+      side?: ChartSide;
+      genreId?: string;
+      userId?: number | null;
+      dryRun?: boolean;
+      /** At the end of the queue, in the list's order across genres: the request script's. */
+      queue?: boolean;
+    }
   ): Promise<SongsRequestResult>;
   /** Deezer's artists for a name, to pick the one a request means. Null when Deezer did not answer. */
   artistCandidates(name: string): Promise<ArtistCandidate[] | null>;
@@ -1630,6 +1638,8 @@ export interface Catalogue {
   requestableGenres(): string[];
   /** The genres holding requested seeds nobody has searched yet. */
   requestedGenres(): Set<string>;
+  /** Where each genre's next requested song stands in the queue: the lowest goes first. */
+  queueHeads(): Map<string, number>;
   /** Hits whose videos are known and not filed yet. See `SeedStock.knownVideosWaiting`. */
   knownVideosWaiting(): number;
   /** Which genres' seeds know each name. For the genre check on the shared catalogue. */
@@ -2728,6 +2738,7 @@ export function createCatalogue({ sources, db, clock, budget: dailyBudget }: Cat
     cancelRequest: (id) => stock.cancelRequest(id),
     requestableGenres: () => GENRES.filter((genre) => !genre.facetOf && requestable(genre)).map((genre) => genre.id),
     requestedGenres: () => stock.requestedGenres(),
+    queueHeads: () => stock.queueHeads(),
     knownVideosWaiting: () => stock.knownVideosWaiting(),
     seedIndex: () => stock.index(),
     searchesToday: () => {

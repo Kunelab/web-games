@@ -308,6 +308,7 @@ const statements = [
     "tries" INTEGER NOT NULL DEFAULT 0,
     "videos" TEXT,
     "videos_from" TEXT,
+    "queue_position" INTEGER,
     "created_at" TEXT DEFAULT CURRENT_TIMESTAMP
   )`,
   `CREATE UNIQUE INDEX IF NOT EXISTS "BlindtestSeeds_source_unique" ON "BlindtestSeeds" ("genre_id", "source", "source_key")`,
@@ -429,6 +430,8 @@ const addedColumns: { table: string; column: string; definition: string; fill?: 
   // Where they came from, which decides whether the model has to read them.
   { table: 'BlindtestSeeds', column: 'videos_from', definition: 'TEXT' },
   { table: 'BlindtestSearchLedger', column: 'units', definition: 'INTEGER NOT NULL DEFAULT 0' },
+  // A listed song's place in the queue of requests, the same in every genre. See `queueOrder`.
+  { table: 'BlindtestSeeds', column: 'queue_position', definition: 'INTEGER' },
   // Which songs the slow queues read first. See blindtest-song-queue.ts.
   { table: 'BlindtestSongFacts', column: 'priority', definition: 'REAL NOT NULL DEFAULT 0' },
   // The plays lately, starting from every play so far as of the last one.

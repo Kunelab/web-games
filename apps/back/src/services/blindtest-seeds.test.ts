@@ -13,6 +13,7 @@ import {
   byArtistOf,
   CHARTS,
   chartGenre,
+  queueOrder,
   sungInFrench,
   chartYear,
   channelsFor,
@@ -499,30 +500,49 @@ describe("planFromSeeds with hits' videos known", () => {
     assert.deepEqual(more, []);
   });
 
-  it("takes what was asked for in the queue's order, the newest request first, never by a draw", () => {
-    const asked = (id: number, request: number, title: string, videos?: string[]) =>
-      seed(id, 'Artist', title, 1, { requested: true, request, ...(videos ? { videos } : {}) });
-    // Request 7, a chart list in its order; request 9, asked for since.
-    const seeds = [
-      ...Array.from({ length: 30 }, (_, index) => asked(100 + index, 7, `Listed ${index + 1}`, [])),
-      asked(300, 9, 'Since', []),
-      asked(99, 7, 'Known', ['knownvideo1'])
-    ];
+  it("takes the queue from its head, an admin's ask first, and no known video from further down", () => {
+    // The request script's list, queued: position 2 is known, and so is position 29.
+    const listed = Array.from({ length: 30 }, (_, index) =>
+      seed(100 + index, 'Artist', `No. ${index + 1}`, 1, {
+        requested: true,
+        request: 7,
+        queued: index,
+        videos: index === 1 || index === 28 ? [`video${index}`] : []
+      })
+    );
+    // Asked for from the page since: before the list.
+    const asked = seed(300, 'Someone', 'Asked', 1, { requested: true, request: 9, videos: [] });
 
     // A draw that would take the last songs, were it a draw.
-    const [looked, first, second] = planFromSeeds(rock, seeds, 3, undefined, () => 0.999);
+    const [looked, first, second, ...more] = planFromSeeds(rock, [...listed, asked], 3, undefined, () => 0.999);
 
+    // The head up to its fourth song to search: the known one looked up, the others searched.
     assert.deepEqual(
       looked?.seeds.map((entry) => entry.title),
-      ['Known']
+      ['No. 2']
     );
     assert.deepEqual(
       first?.seeds.map((entry) => entry.title),
-      ['Since', 'Listed 1', 'Listed 2', 'Listed 3']
+      ['Asked', 'No. 1', 'No. 3', 'No. 4']
     );
     assert.deepEqual(
       second?.seeds.map((entry) => entry.title),
-      ['Listed 4', 'Listed 5', 'Listed 6', 'Listed 7']
+      ['No. 5', 'No. 6', 'No. 7', 'No. 8']
+    );
+    assert.deepEqual(more, []);
+  });
+
+  it('orders what was asked from the page by request, newest first, then as it was named', () => {
+    const asked = (id: number, request: number) => ({
+      seeds: [seed(id, 'A', `${id}`, 1, { requested: true, request })]
+    });
+    const listed = (id: number, queued: number) => ({
+      seeds: [seed(id, 'A', `${id}`, 1, { requested: true, request: 1, queued })]
+    });
+    const songs = [listed(1, 5), asked(2, 3), listed(3, 0), asked(4, 4), asked(5, 3)];
+    assert.deepEqual(
+      songs.sort(queueOrder).map((song) => song.seeds[0]?.id),
+      [4, 2, 5, 3, 1]
     );
   });
 });
@@ -1285,6 +1305,41 @@ describe('songs asked for by name', () => {
     assert.deepEqual(
       stock.requests().map((entry) => entry.name),
       ['second', 'first']
+    );
+  });
+
+  it('queues a list in its own order across its genres, after what was queued before', () => {
+    const { db } = openDb(':memory:');
+    const stock = stockOver(db);
+    const chart = [
+      { artist: 'Snap!', title: 'Rhythm Is a Dancer' },
+      { artist: 'Jordy', title: "Dur dur d'être bébé!", side: 'france' as const },
+      { artist: 'Ilona', title: 'Un monde parfait' }
+    ];
+    assert.ok(stock.requestSongs(GENRES, chart, { name: 'No. 1s', queue: true }).ok);
+    assert.ok(
+      stock.requestSongs(GENRES, [{ artist: 'Nena', title: '99 Luftballons' }], { name: 'No. 2s', queue: true }).ok
+    );
+    // Asked from the page: not in the queue, and before it.
+    assert.ok(
+      stock.requestSongs(GENRES, [{ artist: 'Lorie', title: 'Près de moi' }], { name: 'Lorie', side: 'france' }).ok
+    );
+
+    assert.deepEqual(
+      db
+        .select({ genre: blindtestSeeds.genre_id, artist: blindtestSeeds.artist, place: blindtestSeeds.queue_position })
+        .from(blindtestSeeds)
+        .orderBy(blindtestSeeds.id)
+        .all()
+        .map(({ genre, artist, place }) => `${genre} ${artist} ${place}`),
+      ['pop Snap! 0', 'pop Ilona 2', 'chanson-fr Jordy 1', 'pop Nena 3', 'chanson-fr Lorie null']
+    );
+    assert.deepEqual(
+      stock.queueHeads(),
+      new Map([
+        ['pop', 0],
+        ['chanson-fr', Number.NEGATIVE_INFINITY]
+      ])
     );
   });
 });

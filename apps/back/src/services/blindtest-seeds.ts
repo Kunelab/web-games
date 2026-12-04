@@ -174,6 +174,8 @@ export interface Seed {
   requested?: boolean;
   /** The request it was asked in, for its place in the queue. See `queueOrder`. */
   request?: number;
+  /** A listed song's place in the queue of every genre's requests. See `queueOrder`. */
+  queued?: number;
 }
 
 export type VideosFrom = 'wikidata' | 'channel';
@@ -1340,6 +1342,7 @@ function toSeed(row: {
   videos_from: string | null;
   source?: string;
   source_key?: string;
+  queue_position?: number | null;
 }): Seed {
   return {
     id: row.id,
@@ -1352,7 +1355,11 @@ function toSeed(row: {
     ...(row.videos ? { videos: parseAliases(row.videos) } : {}),
     ...(row.videos_from === 'wikidata' || row.videos_from === 'channel' ? { videosFrom: row.videos_from } : {}),
     ...(row.source === 'request'
-      ? { requested: true, ...(row.source_key ? { request: requestIdOf(row.source_key) } : {}) }
+      ? {
+          requested: true,
+          ...(row.source_key ? { request: requestIdOf(row.source_key) } : {}),
+          ...(row.queue_position !== null && row.queue_position !== undefined ? { queued: row.queue_position } : {})
+        }
       : {})
   };
 }
@@ -1363,12 +1370,25 @@ function requestIdOf(sourceKey: string): number {
 }
 
 /**
- * Requested songs in the order they are searched: the newest request first,
- * then each request's songs in the order its list named them. So a list of a
- * thousand songs, sorted by what matters most, is worked through from its top,
- * a few each night, and an artist asked for since goes before what is left of it.
+ * Requested songs in the order they are searched.
+ *
+ * What an admin asked for from the page first: the newest request first, then
+ * each request's songs in the order it named them. Then the queue of listed
+ * songs (the request script's), by their place in it, which is the same in
+ * every genre: a chart's every No. 1, whatever its year or chart, then its
+ * every No. 2. A list queued later goes after what is left of the earlier one.
  */
 export function queueOrder(left: { seeds: Seed[] }, right: { seeds: Seed[] }): number {
+  const place = (song: { seeds: Seed[] }) =>
+    song.seeds.every((seed) => seed.queued !== undefined)
+      ? Math.min(...song.seeds.map((seed) => seed.queued ?? 0))
+      : null;
+  const [leftPlace, rightPlace] = [place(left), place(right)];
+  if (leftPlace !== null || rightPlace !== null) {
+    if (leftPlace === null) return -1;
+    if (rightPlace === null) return 1;
+    return leftPlace - rightPlace;
+  }
   const request = (song: { seeds: Seed[] }) => Math.max(...song.seeds.map((seed) => seed.request ?? 0));
   const listed = (song: { seeds: Seed[] }) => Math.min(...song.seeds.map((seed) => seed.id));
   return request(right) - request(left) || listed(left) - listed(right);
@@ -1471,43 +1491,69 @@ function planHits(
   const videosOf = (song: { seeds: Seed[] }) =>
     [...new Set(song.seeds.flatMap((seed) => seed.videos ?? []))].slice(0, VIDEOS_PER_SONG);
   const weight = (song: { lead: Seed }) => fameWeight(song.lead.fame, window);
-  // What an admin asked for goes in the order asked, the rest by a draw weighted by fame.
-  const queued = seeds.every((seed) => seed.requested);
-  const pick = <T extends { lead: Seed; seeds: Seed[] }>(from: T[], count: number): T[] =>
-    queued ? [...from].sort(queueOrder).slice(0, Math.max(0, count)) : weightedSample(from, count, weight, random);
   const songs = [...bySong.values()];
   const hint = (chunk: { lead: Seed }[]) => chunk.map((song) => `${song.lead.artist} - ${song.lead.title}`).join(', ');
+  type Song = (typeof songs)[number];
+  const lookUp = (chunk: Song[]): SeedSearch => ({
+    query: '',
+    limit: 50,
+    seeds: chunk.flatMap((song) => song.seeds),
+    aim: 'hits',
+    videoIds: chunk.flatMap(videosOf),
+    hint: hint(chunk)
+  });
+  const search = (chunk: Song[]): SeedSearch => ({
+    query: chunk.map((song) => hitPhrase(song.lead)).join('|'),
+    limit: 50,
+    seeds: chunk.flatMap((song) => song.seeds),
+    aim: 'hits',
+    hint: hint(chunk)
+  });
 
-  const plan: SeedSearch[] = [];
-  const known = pick(
-    songs.filter((song) => videosOf(song).length > 0),
-    searches * HITS_PER_LOOKUP
-  );
-  for (let index = 0; index < known.length; index += HITS_PER_LOOKUP) {
-    const chunk = known.slice(index, index + HITS_PER_LOOKUP);
-    plan.push({
-      query: '',
-      limit: 50,
-      seeds: chunk.flatMap((song) => song.seeds),
-      aim: 'hits',
-      videoIds: chunk.flatMap(videosOf),
-      hint: hint(chunk)
-    });
+  /**
+   * What an admin asked for goes strictly in the order asked (`queueOrder`):
+   * from the head of the queue, the songs up to the next few that need a
+   * search, the known ones among them looked up and the rest searched. A known
+   * video further down waits its turn: it costs nothing, but the night's time
+   * goes to the head first.
+   */
+  if (seeds.every((seed) => seed.requested)) {
+    const queue = [...songs].sort(queueOrder);
+    const plan: SeedSearch[] = [];
+    let at = 0;
+    while (plan.length < searches && at < queue.length) {
+      const known: Song[] = [];
+      const unknown: Song[] = [];
+      for (; at < queue.length && unknown.length < HITS_PER_SEARCH && known.length < HITS_PER_LOOKUP; at += 1) {
+        const song = queue[at];
+        if (song) (videosOf(song).length > 0 ? known : unknown).push(song);
+      }
+      if (known.length > 0) plan.push(lookUp(known));
+      if (unknown.length > 0 && plan.length < searches) plan.push(search(unknown));
+    }
+    return plan;
   }
 
-  const chosen = pick(
+  // The rest by a draw weighted by fame, the known ones first: they cost no search at all.
+  const plan: SeedSearch[] = [];
+  const known = weightedSample(
+    songs.filter((song) => videosOf(song).length > 0),
+    searches * HITS_PER_LOOKUP,
+    weight,
+    random
+  );
+  for (let index = 0; index < known.length; index += HITS_PER_LOOKUP) {
+    plan.push(lookUp(known.slice(index, index + HITS_PER_LOOKUP)));
+  }
+
+  const chosen = weightedSample(
     songs.filter((song) => videosOf(song).length === 0),
-    (searches - plan.length) * HITS_PER_SEARCH
+    (searches - plan.length) * HITS_PER_SEARCH,
+    weight,
+    random
   );
   for (let index = 0; index < chosen.length; index += HITS_PER_SEARCH) {
-    const chunk = chosen.slice(index, index + HITS_PER_SEARCH);
-    plan.push({
-      query: chunk.map((song) => hitPhrase(song.lead)).join('|'),
-      limit: 50,
-      seeds: chunk.flatMap((song) => song.seeds),
-      aim: 'hits',
-      hint: hint(chunk)
-    });
+    plan.push(search(chosen.slice(index, index + HITS_PER_SEARCH)));
   }
   return plan;
 }
@@ -1707,6 +1753,8 @@ export interface SeedStock {
       covered?: ReadonlySet<string>;
       /** Says what would be stored, and stores nothing. */
       dryRun?: boolean;
+      /** Puts the songs at the end of the queue, in the list's order across genres. See `queueOrder`. */
+      queue?: boolean;
     }
   ): SongsRequestResult;
   /** Deezer's artists for a name, to pick the one meant. Null when Deezer did not answer. */
@@ -1717,6 +1765,12 @@ export interface SeedStock {
   cancelRequest(id: number): boolean;
   /** The genres holding requested seeds nobody has searched yet. */
   requestedGenres(): Set<string>;
+  /**
+   * Each of those genres' next song's place in the queue (`queueOrder`), to go
+   * to the genre whose song comes first: minus infinity for one an admin asked
+   * for from the page, which comes before the listed ones.
+   */
+  queueHeads(): Map<string, number>;
   /** Hits not searched yet whose videos are known: what a fill files without a search. */
   knownVideosWaiting(): number;
   /** Makes sure a genre has seeds to search, harvesting when it is due. */
@@ -2170,6 +2224,7 @@ export function createSeedStock({
       userId?: number | null;
       covered?: ReadonlySet<string>;
       dryRun?: boolean;
+      queue?: boolean;
     }
   ): SongsRequestResult {
     const genreIds = new Set(
@@ -2192,7 +2247,9 @@ export function createSeedStock({
     const skipped: { song: RequestedSong; reason: SkippedSongReason }[] = [];
     const named = new Set<string>();
     const byGenre = new Map<string, { artist: string; title: string; year: number | null }[]>();
-    for (const song of songs) {
+    /** Each stored song's place in the list, across its genres. */
+    const placeOf = new Map<object, number>();
+    for (const [place, song] of songs.entries()) {
       const artist = song.artist.replace(/\s+/g, ' ').trim();
       const title = song.title.replace(/\s+/g, ' ').trim();
       const keys = songKeys(artist, title);
@@ -2224,7 +2281,9 @@ export function createSeedStock({
       for (const key of keys) named.add(key);
       const year =
         song.year !== undefined && song.year !== null && song.year >= 1900 && song.year <= 2100 ? song.year : null;
-      byGenre.set(genreId, [...(byGenre.get(genreId) ?? []), { artist, title, year }]);
+      const stored = { artist, title, year };
+      placeOf.set(stored, place);
+      byGenre.set(genreId, [...(byGenre.get(genreId) ?? []), stored]);
     }
 
     const planned = [...byGenre].map(([genreId, seeds]) => ({ genreId, songs: seeds }));
@@ -2233,6 +2292,13 @@ export function createSeedStock({
     const name = options.name.replace(/\s+/g, ' ').trim().slice(0, 120);
     const ids = new Set<number>();
     db.transaction((tx) => {
+      // Queued after the whole queue so far, every genre's songs in the list's one order.
+      const last = options.queue
+        ? (tx
+            .select({ last: sql<number | null>`max(${blindtestSeeds.queue_position})` })
+            .from(blindtestSeeds)
+            .get()?.last ?? -1)
+        : null;
       for (const [genreId, seeds] of byGenre) {
         const row = tx
           .insert(blindtestRequests)
@@ -2253,7 +2319,8 @@ export function createSeedStock({
               aliases: '[]',
               year: seed.year,
               // A hit, searched or looked up as itself: see `HIT_FAME`.
-              fame: 1
+              fame: 1,
+              queue_position: last === null ? null : last + 1 + (placeOf.get(seed) ?? index)
             })
             .onConflictDoNothing()
             .run();
@@ -2321,6 +2388,22 @@ export function createSeedStock({
     });
     invalidateOracles();
     return removed;
+  }
+
+  function queueHeads(): Map<string, number> {
+    const rows = db
+      .select({
+        genreId: blindtestSeeds.genre_id,
+        head: sql<number | null>`min(${blindtestSeeds.queue_position})`,
+        unplaced: sql<number>`sum(${blindtestSeeds.queue_position} is null)`
+      })
+      .from(blindtestSeeds)
+      .where(and(eq(blindtestSeeds.source, 'request'), isNull(blindtestSeeds.searched_at)))
+      .groupBy(blindtestSeeds.genre_id)
+      .all();
+    return new Map(
+      rows.map((row) => [row.genreId, row.unplaced > 0 || row.head === null ? Number.NEGATIVE_INFINITY : row.head])
+    );
   }
 
   function requestedGenres(): Set<string> {
@@ -2577,7 +2660,8 @@ export function createSeedStock({
         videos: blindtestSeeds.videos,
         videos_from: blindtestSeeds.videos_from,
         source: blindtestSeeds.source,
-        source_key: blindtestSeeds.source_key
+        source_key: blindtestSeeds.source_key,
+        queue_position: blindtestSeeds.queue_position
       })
       .from(blindtestSeeds)
       .where(
@@ -2653,7 +2737,8 @@ export function createSeedStock({
         tries: blindtestSeeds.tries,
         tried_at: blindtestSeeds.tried_at,
         videos: blindtestSeeds.videos,
-        videos_from: blindtestSeeds.videos_from
+        videos_from: blindtestSeeds.videos_from,
+        queue_position: blindtestSeeds.queue_position
       })
       .from(blindtestSeeds)
       .where(and(eq(blindtestSeeds.genre_id, genre.id), gte(blindtestSeeds.fame, HIT_FAME), ...filtered(filter)))
@@ -2728,7 +2813,11 @@ export function createSeedStock({
 
   function pendingVideos(genre: SeededGenre, filter?: SeedFilter): { id: number; artist: string; title: string }[] {
     if (!searchesHits(genre)) return [];
-    return hitsOf(genre, filter).filter((seed) => seed.searched_at === null && seed.videos === null);
+    // The head of the queue first, so the channels read a few at a time are its songs'. See `queueOrder`.
+    const place = (seed: { queue_position: number | null }) => seed.queue_position ?? Number.NEGATIVE_INFINITY;
+    return hitsOf(genre, filter)
+      .filter((seed) => seed.searched_at === null && seed.videos === null)
+      .sort((left, right) => (place(left) === place(right) ? left.id - right.id : place(left) < place(right) ? -1 : 1));
   }
 
   function recordVideos(found: { id: number; videos: string[]; from: VideosFrom | null }[]): void {
@@ -2967,6 +3056,7 @@ export function createSeedStock({
     requests,
     cancelRequest,
     requestedGenres,
+    queueHeads,
     knownVideosWaiting,
     ensure,
     plan,
