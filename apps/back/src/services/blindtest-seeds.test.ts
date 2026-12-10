@@ -13,6 +13,7 @@ import {
   byArtistOf,
   CHARTS,
   chartGenre,
+  phrase,
   queueOrder,
   sungInFrench,
   chartYear,
@@ -436,9 +437,9 @@ describe("planFromSeeds on an editor's genre", () => {
 
     assert.equal(hits?.aim, 'hits');
     assert.deepEqual(hits?.query.split('|').sort(), [
-      '"AC/DC Highway to Hell"',
+      '"AC DC Highway to Hell"',
       '"Queen Under Pressure"',
-      '"The Rolling Stones Paint It, Black"'
+      '"The Rolling Stones Paint It Black"'
     ]);
     // One song under two Deezer ids is searched once and spent together.
     assert.deepEqual(hits?.seeds.map((entry) => entry.id).sort(), [1, 2, 3, 4]);
@@ -495,7 +496,7 @@ describe("planFromSeeds with hits' videos known", () => {
     assert.equal(looked?.query, '');
     assert.deepEqual(looked?.videoIds?.sort(), ['bohemian002', 'fJ9rUzIMcZQ', 'l482T0yNkeo']);
     assert.deepEqual(looked?.seeds.map((entry) => entry.id).sort(), [1, 2]);
-    assert.equal(searched?.query, '"The Rolling Stones Paint It, Black"');
+    assert.equal(searched?.query, '"The Rolling Stones Paint It Black"');
     assert.equal(searched?.videoIds, undefined);
     assert.deepEqual(more, []);
   });
@@ -544,6 +545,17 @@ describe("planFromSeeds with hits' videos known", () => {
       songs.sort(queueOrder).map((song) => song.seeds[0]?.id),
       [4, 2, 5, 3, 1]
     );
+  });
+});
+
+describe('phrase', () => {
+  it('keeps only letters and digits, which is what YouTube answers', () => {
+    assert.equal(phrase('Louis Armstrong Hello, Dolly!'), '"Louis Armstrong Hello Dolly"');
+    assert.equal(phrase("Jordy Dur dur d'être bébé!"), '"Jordy Dur dur d être bébé"');
+    assert.equal(phrase('Jim Reeves He’ll Have To Go'), '"Jim Reeves He ll Have To Go"');
+    assert.equal(phrase('Kool & The Gang "Jungle Boogie"'), '"Kool The Gang Jungle Boogie"');
+    assert.equal(phrase('2Pac 1 Day At A Time'), '"2Pac 1 Day At A Time"');
+    assert.equal(phrase('¥$'), '"¥$"');
   });
 });
 

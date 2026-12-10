@@ -383,9 +383,24 @@ export function fameWeight(fame: number, window?: { min: number; max: number }):
 /** A difficulty window at least this wide says nothing about fame. */
 const WIDE_WINDOW = 80;
 
-/** A name as a YouTube phrase. Quotes inside it would end the phrase early. */
-function phrase(name: string): string {
-  return `"${name.replace(/"/g, '').trim()}"`;
+/**
+ * A name as a YouTube phrase: its letters and digits only.
+ *
+ * YouTube answers some phrases with punctuation in them with nothing at all,
+ * and the whole search with them. Four No. 1s searched together, one of them
+ * "Hello, Dolly!", found no video, and the same four without the comma and the
+ * exclamation mark found fifty; apostrophes did the same ("He'll Have To Go"
+ * beside "Tossin' And Turnin'"). A third of the queue's first searches came back
+ * empty that way, and every song in them was counted as tried. An apostrophe
+ * becomes a space, which is how a title's "d'être" or "He'll" is matched anyway.
+ * A name that is nothing but punctuation is kept as it is, without its quotes.
+ */
+export function phrase(name: string): string {
+  const words = name
+    .replace(/[^\p{L}\p{N}\s]+/gu, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
+  return `"${words || name.replace(/"/g, '').trim()}"`;
 }
 
 /**
