@@ -43,6 +43,7 @@ export const COLUMNS: Record<string, Labels> = {
     created_at: 'mask',
     last_modified: 'mask',
     last_login: 'mask',
+    groups_access: 'show',
     createdAt: 'mask',
     updatedAt: 'mask'
   },
@@ -132,6 +133,26 @@ export const COLUMNS: Record<string, Labels> = {
   },
   PlaylistItems: { playlist_id: 'show', media_id: 'show', order_num: 'show' },
   MediaPlays: { key: 'show', plays: 'show', recent: 'show', last_played_at: 'show' },
+
+  // Private plans between friends: who and when is shown, what they wrote is not.
+  Friendships: { user_id: 'show', friend_id: 'show', status: 'show', created_at: 'show', accepted_at: 'show' },
+  Groups: { id: 'show', owner_id: 'show', name: 'show', description: 'mask', created_at: 'show' },
+  GroupMembers: { group_id: 'show', user_id: 'show', added_at: 'show' },
+  Activities: {
+    id: 'show',
+    group_id: 'show',
+    user_id: 'show',
+    title: 'show',
+    description: 'mask',
+    place: 'mask',
+    media_url: 'mask',
+    starts_at: 'show',
+    ends_at: 'show',
+    max_places: 'show',
+    created_at: 'show',
+    updated_at: 'show'
+  },
+  ActivityAnswers: { activity_id: 'show', user_id: 'show', answer: 'show', answered_at: 'show' },
 
   BlindtestArtistGenres: { artist: 'show', genre_id: 'show', created_at: 'show' },
   BlindtestCalibration: {

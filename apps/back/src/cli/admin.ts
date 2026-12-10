@@ -15,12 +15,17 @@ import { eraseAccount } from '../services/account-erasure.js';
  *
  *   pnpm --filter back admin list
  *   pnpm --filter back admin role <login> <member|admin|super-admin>
+ *   pnpm --filter back admin groups <login> <on|off>   # may start groups, see groups-service.ts
  *   pnpm --filter back admin delete <login>     # RGPD art. 17, see account-erasure.ts
+ *
+ * `groups` is the one grant a super-admin may also give from the site: it opens
+ * nothing but a way to plan evenings with friends.
  */
 
 const ROLES = ['member', 'admin', 'super-admin'] as const;
 
 const [command, login, role] = process.argv.slice(2);
+const GRANTS = ['on', 'off'] as const;
 
 async function main(): Promise<number> {
   if (command === 'list') {
@@ -77,6 +82,27 @@ async function main(): Promise<number> {
     return 0;
   }
 
+  if (command === 'groups') {
+    if (!login || !role || !(GRANTS as readonly string[]).includes(role)) {
+      console.error('Usage: admin groups <login> <on|off>');
+      return 1;
+    }
+
+    const [user] = await db.select().from(users).where(eq(users.login, login)).limit(1);
+    if (!user) {
+      console.error(`No user with login "${login}".`);
+      return 1;
+    }
+
+    // Read from the database on every request, so no sign-out is needed.
+    await db
+      .update(users)
+      .set({ groups_access: role === 'on' ? 1 : 0 })
+      .where(eq(users.id, user.id));
+    console.log(`${login}: groups ${role}`);
+    return 0;
+  }
+
   if (command === 'delete') {
     if (!login) {
       console.error('Usage: admin delete <login>');
@@ -100,7 +126,7 @@ async function main(): Promise<number> {
   }
 
   console.error(
-    'Usage:\n  admin list\n  admin role <login> <member|admin|super-admin>\n  admin delete <login>'
+    'Usage:\n  admin list\n  admin role <login> <member|admin|super-admin>\n  admin groups <login> <on|off>\n  admin delete <login>'
   );
   return 1;
 }

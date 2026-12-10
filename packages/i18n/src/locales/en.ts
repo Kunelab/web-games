@@ -2,6 +2,7 @@ import type { Catalogue } from '../index.js';
 import { rolesEn } from './roles-en.js';
 import { atelierEn } from './atelier-en.js';
 import { coronazEn } from './coronaz-en.js';
+import { groupsEn } from './groups-en.js';
 import { lobbyEn } from './lobby-en.js';
 import { notesEn } from './notes-en.js';
 import { playEn } from './play-en.js';
@@ -32,6 +33,7 @@ export const en = {
   ...rolesEn,
   ...atelierEn,
   ...coronazEn,
+  ...groupsEn,
   ...lobbyEn,
   ...notesEn,
   ...playEn,

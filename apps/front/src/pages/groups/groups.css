@@ -1,0 +1,385 @@
+/* Friends, groups and activities. */
+
+.grp-quiet {
+  color: var(--ink-faint);
+  font-size: var(--text-sm);
+}
+
+/* What people typed keeps its line breaks: a door code on its own line stays there. */
+.grp-pre {
+  white-space: pre-wrap;
+}
+
+/* Each part of a page stands apart from the one above it. */
+.grp-section + .grp-section {
+  margin-top: var(--space-6);
+}
+
+.grp-subtitle {
+  font-size: var(--text-base);
+  font-weight: 600;
+  margin: var(--space-4) 0 var(--space-2);
+}
+
+/* ------------------------------------------------------------------ agenda */
+
+.grp-agenda {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-5);
+}
+
+.grp-day-title {
+  font-size: var(--text-sm);
+  font-weight: 600;
+  color: var(--ink-soft);
+  margin: 0 0 var(--space-2);
+}
+/* "dimanche 13 décembre" starts a heading, so it starts with a capital, and only there. */
+.grp-day-title::first-letter {
+  text-transform: uppercase;
+}
+
+/* ---------------------------------------------------------------- the grid */
+
+.grp-grid {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(240px, 1fr));
+  gap: var(--space-4);
+}
+
+.grp-card {
+  background: var(--bg-raised);
+  border: 1px solid var(--rule);
+  border-radius: var(--radius-md);
+  padding: var(--space-4);
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+}
+
+.grp-card-name {
+  font-size: var(--text-lg);
+  font-weight: 600;
+  letter-spacing: -0.015em;
+}
+.grp-card-name:hover {
+  color: var(--accent);
+}
+
+.grp-card-desc {
+  font-size: var(--text-sm);
+  color: var(--ink-soft);
+  overflow: hidden;
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+}
+
+/* ------------------------------------------------------------------ people */
+
+.grp-people {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  max-width: 34rem;
+}
+
+.grp-person {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  padding: var(--space-2) 0;
+  border-bottom: 1px solid var(--rule);
+}
+
+.grp-person-name {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.grp-search,
+.grp-add {
+  margin-top: var(--space-4);
+  max-width: 34rem;
+}
+
+.grp-inline-form {
+  display: flex;
+  gap: var(--space-2);
+  align-items: center;
+  margin-top: var(--space-3);
+  max-width: 34rem;
+}
+.grp-inline-form > :first-child {
+  flex: 1;
+  min-width: 0;
+}
+
+/* --------------------------------------------------------------- a group */
+
+.grp-layout {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: var(--space-5);
+  align-items: start;
+}
+@media (min-width: 900px) {
+  .grp-layout {
+    grid-template-columns: minmax(0, 1fr) 18rem;
+  }
+}
+
+.grp-side {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+}
+
+.grp-side-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-2);
+  margin-top: var(--space-4);
+}
+
+.grp-past {
+  margin-top: var(--space-5);
+}
+.grp-past > summary {
+  cursor: pointer;
+  color: var(--ink-soft);
+  font-weight: 600;
+  margin-bottom: var(--space-3);
+}
+
+/* ------------------------------------------------------------- activities */
+
+.act-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-3);
+}
+
+.act-card {
+  display: flex;
+  gap: var(--space-4);
+  background: var(--bg-raised);
+  border: 1px solid var(--rule);
+  border-radius: var(--radius-md);
+  padding: var(--space-3);
+}
+
+.act-body {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-1);
+}
+
+.act-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: var(--space-2);
+}
+
+.act-title {
+  font-size: var(--text-lg);
+  font-weight: 600;
+  letter-spacing: -0.015em;
+}
+.act-title:hover {
+  color: var(--accent);
+}
+
+.act-badges {
+  display: inline-flex;
+  flex-wrap: wrap;
+  gap: var(--space-1);
+}
+
+.act-when {
+  font-weight: 500;
+}
+
+.act-meta {
+  font-size: var(--text-xs);
+  color: var(--ink-faint);
+}
+.act-meta:empty {
+  display: none;
+}
+
+/* The card's picture: a fixed frame, so a tall photo does not stretch the list. */
+.act-picture {
+  position: relative;
+  flex-shrink: 0;
+  width: 8.5rem;
+  aspect-ratio: 16 / 10;
+  border-radius: var(--radius-sm);
+  overflow: hidden;
+  background: var(--bg-sunken);
+}
+.act-picture img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  display: block;
+}
+.act-picture-full {
+  width: 100%;
+  aspect-ratio: auto;
+  max-height: 28rem;
+}
+.act-picture-full img {
+  object-fit: contain;
+  max-height: 28rem;
+}
+
+.act-play {
+  position: absolute;
+  inset: 0;
+  display: grid;
+  place-items: center;
+  color: #fff;
+  font-size: 1.4rem;
+  text-shadow: 0 1px 6px rgb(0 0 0 / 0.7);
+}
+
+@media (max-width: 560px) {
+  .act-card {
+    flex-direction: column;
+  }
+  .act-picture {
+    width: 100%;
+  }
+}
+
+.act-video {
+  position: relative;
+  aspect-ratio: 16 / 9;
+  border-radius: var(--radius-md);
+  overflow: hidden;
+  background: #000;
+}
+.act-video iframe {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  border: 0;
+}
+
+/* ----------------------------------------------------------------- answers */
+
+.act-answers {
+  margin-top: var(--space-2);
+}
+
+.act-answer-row {
+  display: inline-flex;
+  flex-wrap: wrap;
+  gap: var(--space-1);
+}
+
+.act-answer {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-1);
+  padding: 0.35em 0.8em;
+  border-radius: var(--radius-pill);
+  border: 1px solid var(--rule-strong);
+  background: transparent;
+  color: var(--ink-soft);
+  font-size: var(--text-sm);
+  font-weight: 500;
+  cursor: pointer;
+}
+.act-answer:hover:not(:disabled) {
+  background: var(--bg-hover);
+  color: var(--ink);
+}
+.act-answer:disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
+}
+.act-answer-yes[aria-pressed='true'] {
+  background: var(--ok);
+  border-color: var(--ok);
+  color: var(--ok-ink);
+}
+.act-answer-maybe[aria-pressed='true'] {
+  background: var(--warn);
+  border-color: var(--warn);
+  color: var(--warn-ink);
+}
+.act-answer-no[aria-pressed='true'] {
+  background: var(--bad);
+  border-color: var(--bad);
+  color: var(--bad-ink);
+}
+
+/* ------------------------------------------------------- an activity's page */
+
+.act-page {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: var(--space-5);
+  align-items: start;
+}
+@media (min-width: 900px) {
+  .act-page {
+    grid-template-columns: minmax(0, 1fr) 18rem;
+  }
+}
+
+.act-page-main {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-3);
+}
+
+.act-who-list {
+  margin: 0;
+  padding-left: var(--space-4);
+}
+
+/* -------------------------------------------------------------- the editor */
+
+.act-editor {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-3);
+  max-width: 40rem;
+}
+
+.act-editor-times {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(14rem, 1fr));
+  gap: var(--space-3);
+}
+
+.act-editor-places {
+  max-width: 7rem;
+}
+
+.act-editor-preview .act-picture {
+  width: 16rem;
+}
+
+.act-editor-actions {
+  margin-top: var(--space-2);
+}

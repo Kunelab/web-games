@@ -21,6 +21,10 @@ const PlaylistEditor = lazy(() => import('../pages/PlaylistEditor'));
 const Launch = lazy(() => import('../pages/Launch'));
 const History = lazy(() => import('../pages/History'));
 const DbExplorer = lazy(() => import('../pages/DbExplorer'));
+const Groups = lazy(() => import('../pages/groups/Groups'));
+const Group = lazy(() => import('../pages/groups/Group'));
+const ActivityPage = lazy(() => import('../pages/groups/Activity'));
+const ActivityEditor = lazy(() => import('../pages/groups/ActivityEditor'));
 const CoronaZSetup = lazy(() => import('../pages/zombie/CoronaZSetup'));
 const CoronaZTv = lazy(() => import('../pages/zombie/CoronaZTv'));
 const CoronaZPlayer = lazy(() => import('../pages/zombie/CoronaZPlayer'));
@@ -147,6 +151,17 @@ const router = createBrowserRouter([
           </RequireAuth>
         )
       },
+      // Friends, groups and their activities. The pages are open to anybody
+      // signed in; what each may see and do is the API's to decide.
+      ...(
+        [
+          ['/groupes', <Groups />],
+          ['/groupes/:id', <Group />],
+          ['/groupes/:id/nouvelle-activite', <ActivityEditor />],
+          ['/activites/:activityId', <ActivityPage />],
+          ['/activites/:activityId/modifier', <ActivityEditor />]
+        ] as const
+      ).map(([path, page]) => ({ path, element: <RequireAuth>{page}</RequireAuth> })),
       {
         // Offered to super-admins only; anyone else who types the address is
         // refused by the API, and the page says so.

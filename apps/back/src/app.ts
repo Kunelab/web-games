@@ -22,6 +22,7 @@ import { QuickplayManager } from './quickplay/manager.js';
 import { registerRealtime } from './realtime/index.js';
 import adminDbRoutes from './routes/admin-db.js';
 import bugRoutes from './routes/bugs.js';
+import groupsRoutes from './routes/groups.js';
 import lobbyRoutes from './routes/lobbies.js';
 import lockerRoutes from './routes/locker.js';
 import mafiaRoutes from './routes/mafia.js';
@@ -199,6 +200,7 @@ export async function buildApp(): Promise<FastifyInstance> {
       await api.register(lobbyRoutes);
       await api.register(lockerRoutes);
       await api.register(bugRoutes);
+      await api.register(groupsRoutes);
       await api.register(adminDbRoutes);
     },
     { prefix: '/api' }

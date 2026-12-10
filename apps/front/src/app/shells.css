@@ -55,6 +55,21 @@
   box-shadow: inset 0 -2px 0 var(--accent);
 }
 
+/* What waits for an answer behind a link: friend asks, unanswered activities. */
+.navlink-count {
+  display: inline-block;
+  min-width: 1.4em;
+  margin-left: 0.4em;
+  padding: 0 0.4em;
+  border-radius: var(--radius-pill);
+  background: var(--accent);
+  color: var(--accent-ink);
+  font-size: var(--text-xs);
+  font-weight: 700;
+  line-height: 1.5;
+  text-align: center;
+}
+
 .topbar-end {
   margin-left: auto;
   display: flex;

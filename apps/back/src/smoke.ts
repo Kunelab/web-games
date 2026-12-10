@@ -41,7 +41,7 @@ import {
   toDuplicateItem
 } from './services/blindtest-duplicates.js';
 import { closeDb, db } from './db/index.js';
-import { gameResults, media, passwordResets, playlists, sessions } from './db/schema.js';
+import { gameResults, media, passwordResets, playlists, sessions, users } from './db/schema.js';
 import { eraseAccount } from './services/account-erasure.js';
 import { mediaService } from './services/media-service.js';
 import { playlistService } from './services/playlist-service.js';
@@ -630,6 +630,105 @@ const otherPlaylist = await app.inject({
 });
 const stolen = JSON.parse(otherPlaylist.body) as { items: unknown[] };
 check("another user's media cannot be linked", stolen.items.length === 0, stolen.items);
+
+/* ------------------------- friends, groups, activities -------------------- */
+section('groups');
+
+{
+  const anonymous = await app.inject({ method: 'GET', url: '/api/groups' });
+  check('groups need a session', anonymous.statusCode === 401, anonymous.statusCode);
+
+  const ungranted = await app.inject({ method: 'GET', url: '/api/social', headers });
+  check(
+    'a member starts with no way to start groups',
+    (JSON.parse(ungranted.body) as { canStart?: boolean }).canStart === false,
+    ungranted.body
+  );
+  const refused = await app.inject({
+    method: 'POST',
+    url: '/api/groups',
+    headers,
+    payload: { name: 'Soirées' }
+  });
+  check('nor to make one', refused.statusCode === 403 && refused.body.includes('no-access'), refused.body);
+  const grantRefused = await app.inject({
+    method: 'PUT',
+    url: '/api/groups-access',
+    headers,
+    payload: { login, granted: true }
+  });
+  check('nor to grant it to themselves', grantRefused.statusCode === 403, grantRefused.statusCode);
+
+  db.update(users).set({ groups_access: 1 }).where(eq(users.login, login)).run();
+
+  const asked = await app.inject({ method: 'POST', url: '/api/friends', headers, payload: { login: `${login}_b` } });
+  check('a granted member asks a friend', asked.statusCode === 200 && asked.body.includes('outgoing'), asked.body);
+  const friendId = (JSON.parse(asked.body) as { friend: { id: number } }).friend.id;
+  const me = (JSON.parse((await app.inject({ method: 'GET', url: '/api/user', headers })).body) as { id: number }).id;
+  const accepted = await app.inject({ method: 'POST', url: `/api/friends/${me}/accept`, headers: otherHeaders });
+  check('who accepts without any grant', accepted.statusCode === 204, accepted.body);
+
+  const created = await app.inject({ method: 'POST', url: '/api/groups', headers, payload: { name: 'Soirées' } });
+  check('a group is made', created.statusCode === 201, created.body);
+  const groupId = (JSON.parse(created.body) as { id: number }).id;
+  const hidden = await app.inject({ method: 'GET', url: `/api/groups/${groupId}`, headers: otherHeaders });
+  check('and hidden from who is not in it', hidden.statusCode === 404, hidden.statusCode);
+
+  const added = await app.inject({
+    method: 'POST',
+    url: `/api/groups/${groupId}/members`,
+    headers,
+    payload: { userId: friendId }
+  });
+  check('a friend is added', added.statusCode === 200, added.body);
+
+  const planned = await app.inject({
+    method: 'POST',
+    url: `/api/groups/${groupId}/activities`,
+    headers: otherHeaders,
+    payload: {
+      title: 'Sushi',
+      startsAt: new Date(Date.now() + 86_400_000).toISOString(),
+      endsAt: new Date(Date.now() + 86_400_000 + 5 * 3_600_000).toISOString(),
+      mediaUrl: 'https://youtu.be/dQw4w9WgXcQ',
+      maxPlaces: 1
+    }
+  });
+  check('who may plan in it', planned.statusCode === 201, planned.body);
+  const activity = JSON.parse(planned.body) as { id: number; illustration: { kind: string } | null };
+  check('and their link is read as a video', activity.illustration?.kind === 'youtube', activity.illustration);
+
+  const full = await app.inject({
+    method: 'PUT',
+    url: `/api/activities/${activity.id}/answer`,
+    headers,
+    payload: { answer: 'yes' }
+  });
+  check('the last place is not taken twice', full.statusCode === 409 && full.body.includes('full'), full.body);
+  const maybe = await app.inject({
+    method: 'PUT',
+    url: `/api/activities/${activity.id}/answer`,
+    headers,
+    payload: { answer: 'maybe' }
+  });
+  check('but maybe is always an answer', maybe.statusCode === 200, maybe.body);
+
+  const agenda = await app.inject({ method: 'GET', url: '/api/activities', headers });
+  check('and it is on the agenda', (JSON.parse(agenda.body) as unknown[]).length === 1, agenda.body);
+
+  const badTimes = await app.inject({
+    method: 'POST',
+    url: `/api/groups/${groupId}/activities`,
+    headers,
+    payload: { title: 'Backwards', startsAt: '2026-12-13T22:00:00Z', endsAt: '2026-12-13T19:00:00Z' }
+  });
+  check('an end before its start is refused', badTimes.statusCode === 400 && badTimes.body.includes('bad-times'), badTimes.body);
+
+  const gone = await app.inject({ method: 'DELETE', url: `/api/groups/${groupId}`, headers });
+  check('the owner deletes the group', gone.statusCode === 204, gone.statusCode);
+  await app.inject({ method: 'DELETE', url: `/api/friends/${friendId}`, headers });
+  db.update(users).set({ groups_access: 0 }).where(eq(users.login, login)).run();
+}
 
 /* ------------------------------ game session ------------------------------ */
 section('game session');

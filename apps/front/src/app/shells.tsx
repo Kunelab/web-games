@@ -3,7 +3,8 @@ import { useEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { NavLink, Outlet, useLocation, useNavigate } from 'react-router';
 
-import { api } from '../api/client';
+import { api, type SocialSummary } from '../api/client';
+import { SOCIAL_CHANGED } from '../pages/groups/shared';
 import { isSuperAdmin, useAuth } from '../hooks/useAuth';
 import { useT } from '../i18n/locale-context';
 import { ChevronDown, PortalContainerProvider } from '../ui';
@@ -71,6 +72,7 @@ export function AtelierShell() {
             */}
             <nav className="mainnav" aria-label={t(msg('site.nav.main'))}>
               <GamesMenu container={shell} />
+              {user && <GroupsLink />}
             </nav>
 
             <div className="topbar-end">
@@ -97,6 +99,53 @@ export function AtelierShell() {
         <SiteFooter />
       </div>
     </PortalContainerProvider>
+  );
+}
+
+/**
+ * The way to friends and groups, for the few who have any.
+ *
+ * Shown to whoever may start groups, is in one, or has been asked to be
+ * somebody's friend, and to nobody else: for everybody else it would be a
+ * link to an empty page. The count is what waits for an answer, friend asks
+ * and activities, and is asked for again on every page change and whenever a
+ * groups page says something moved.
+ */
+function GroupsLink() {
+  const t = useT();
+  const location = useLocation();
+  const [summary, setSummary] = useState<SocialSummary | null>(null);
+
+  useEffect(() => {
+    let cancelled = false;
+    const load = () => {
+      api
+        .social()
+        .then((next) => {
+          if (!cancelled) setSummary(next);
+        })
+        .catch(() => undefined);
+    };
+    load();
+    window.addEventListener(SOCIAL_CHANGED, load);
+    return () => {
+      cancelled = true;
+      window.removeEventListener(SOCIAL_CHANGED, load);
+    };
+  }, [location.pathname]);
+
+  if (!summary || (!summary.canStart && summary.groups === 0 && summary.incoming === 0)) return null;
+  const waiting = summary.incoming + summary.unanswered;
+
+  return (
+    <NavLink to="/groupes" className={({ isActive }) => `navlink${isActive ? ' on' : ''}`}>
+      {t(msg('grp.nav'))}
+      {waiting > 0 && (
+        <span className="navlink-count tabular" aria-label={t(msg('grp.nav.waiting', { count: waiting }))}>
+          {waiting}
+        </span>
+      )}
+    </NavLink>
   );
 }
 

@@ -35,6 +35,12 @@ export const users = sqliteTable(
     created_at: text('created_at').default(now),
     last_modified: text('last_modified').default(now),
     last_login: text('last_login'),
+    /**
+     * 1 when this account may start groups and ask people to be its friends.
+     * Granted by a super-admin, who always may; see `groups-service`. Not a
+     * role, because a role is one of three and this sits beside any of them.
+     */
+    groups_access: integer('groups_access').notNull().default(0),
     ...sequelizeTimestamps
   },
   (table) => [
@@ -752,6 +758,121 @@ export const mediaPlays = sqliteTable('MediaPlays', {
   recent: real('recent').notNull().default(0),
   last_played_at: text('last_played_at')
 });
+
+/* ------------------------------------------------------------------------- *
+ * Groups of friends and what they plan together.
+ *
+ * A few accounts, granted `Users.groups_access`, ask others to be their
+ * friends, gather friends into groups, and every member of a group can put an
+ * activity on its calendar ("Sunday 19:00 to 22:00, Pictionary") and answer
+ * the others' with coming, maybe or can't. Everything cascades off the
+ * account, so erasing one takes its friendships, its groups and what it
+ * planned with it. See `groups-service`.
+ * ------------------------------------------------------------------------- */
+
+/**
+ * One row per pair, written by whoever asked: `user_id` asked `friend_id`.
+ * `pending` until the other side accepts, and deleted, not flagged, when
+ * either side declines or ends it, so asking again is just asking.
+ */
+export const friendships = sqliteTable(
+  'Friendships',
+  {
+    user_id: integer('user_id')
+      .notNull()
+      .references(() => users.id, { onDelete: 'cascade' }),
+    friend_id: integer('friend_id')
+      .notNull()
+      .references(() => users.id, { onDelete: 'cascade' }),
+    /** `pending` or `accepted`. */
+    status: text('status').notNull().default('pending'),
+    created_at: text('created_at').default(now),
+    accepted_at: text('accepted_at')
+  },
+  (table) => [
+    primaryKey({ columns: [table.user_id, table.friend_id] }),
+    index('Friendships_friend_id_idx').on(table.friend_id)
+  ]
+);
+
+export const groups = sqliteTable('Groups', {
+  id: integer('id').primaryKey({ autoIncrement: true }),
+  /** Who started it, and the one who adds and removes its members. */
+  owner_id: integer('owner_id')
+    .notNull()
+    .references(() => users.id, { onDelete: 'cascade' }),
+  name: text('name').notNull(),
+  description: text('description').notNull().default(''),
+  created_at: text('created_at').default(now)
+});
+
+/** The owner is a member like the others, so "my groups" is one lookup. */
+export const groupMembers = sqliteTable(
+  'GroupMembers',
+  {
+    group_id: integer('group_id')
+      .notNull()
+      .references(() => groups.id, { onDelete: 'cascade' }),
+    user_id: integer('user_id')
+      .notNull()
+      .references(() => users.id, { onDelete: 'cascade' }),
+    added_at: text('added_at').default(now)
+  },
+  (table) => [
+    primaryKey({ columns: [table.group_id, table.user_id] }),
+    index('GroupMembers_user_id_idx').on(table.user_id)
+  ]
+);
+
+/**
+ * Something on a group's calendar. Times are ISO-8601 instants in UTC; the
+ * browser shows them in its own zone. `media_url` is a link, never a file:
+ * a YouTube video is played from YouTube and an image is shown from where it
+ * lives, so nothing anybody posts is stored here but its address.
+ */
+export const activities = sqliteTable(
+  'Activities',
+  {
+    id: integer('id').primaryKey({ autoIncrement: true }),
+    group_id: integer('group_id')
+      .notNull()
+      .references(() => groups.id, { onDelete: 'cascade' }),
+    /** Who put it there, who may change it besides the group's owner. */
+    user_id: integer('user_id')
+      .notNull()
+      .references(() => users.id, { onDelete: 'cascade' }),
+    title: text('title').notNull(),
+    description: text('description').notNull().default(''),
+    place: text('place').notNull().default(''),
+    media_url: text('media_url').notNull().default(''),
+    starts_at: text('starts_at').notNull(),
+    ends_at: text('ends_at').notNull(),
+    /** How many may answer coming, or null for no limit. */
+    max_places: integer('max_places'),
+    created_at: text('created_at').default(now),
+    updated_at: text('updated_at').default(now)
+  },
+  (table) => [index('Activities_group_id_idx').on(table.group_id, table.starts_at)]
+);
+
+/** One answer per member per activity: `yes`, `maybe` or `no`. */
+export const activityAnswers = sqliteTable(
+  'ActivityAnswers',
+  {
+    activity_id: integer('activity_id')
+      .notNull()
+      .references(() => activities.id, { onDelete: 'cascade' }),
+    user_id: integer('user_id')
+      .notNull()
+      .references(() => users.id, { onDelete: 'cascade' }),
+    answer: text('answer').notNull(),
+    answered_at: text('answered_at').default(now)
+  },
+  (table) => [
+    primaryKey({ columns: [table.activity_id, table.user_id] }),
+    index('ActivityAnswers_user_id_idx').on(table.user_id)
+  ]
+);
 
 export type MediaRow = typeof media.$inferSelect;
 export type GameResultRow = typeof gameResults.$inferSelect;

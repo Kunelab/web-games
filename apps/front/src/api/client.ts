@@ -702,7 +702,41 @@ export const api = {
     request<unknown>(`/blindtest/prefill?searches=${searches}`, { method: 'POST' }),
   blindtestCancelRequest: (id: number) =>
     request<{ cancelled: boolean }>(`/blindtest/requests/${id}`, { method: 'DELETE' }),
-  mafiaMe: () => request<MafiaCareer>('/mafia/me')
+  mafiaMe: () => request<MafiaCareer>('/mafia/me'),
+
+  /* -------------------------------------------- friends, groups, activities */
+  social: () => request<SocialSummary>('/social'),
+  friends: () => request<FriendLists>('/friends'),
+  searchPeople: (query: string) =>
+    request<(Person & { link: FriendLink })[]>(`/friends/search?q=${encodeURIComponent(query)}`),
+  askFriend: (login: string) =>
+    request<{ friend: Person; link: 'friend' | 'outgoing' }>('/friends', { method: 'POST', body: { login } }),
+  acceptFriend: (id: number) => request<void>(`/friends/${id}/accept`, { method: 'POST' }),
+  dropFriend: (id: number) => request<void>(`/friends/${id}`, { method: 'DELETE' }),
+  groups: () => request<GroupSummary[]>('/groups'),
+  createGroup: (body: { name: string; description: string }) =>
+    request<{ id: number }>('/groups', { method: 'POST', body }),
+  group: (id: number) => request<GroupDetail>(`/groups/${id}`),
+  updateGroup: (id: number, body: { name?: string; description?: string }) =>
+    request<void>(`/groups/${id}`, { method: 'PATCH', body }),
+  deleteGroup: (id: number) => request<void>(`/groups/${id}`, { method: 'DELETE' }),
+  addGroupMember: (id: number, userId: number) =>
+    request<Person>(`/groups/${id}/members`, { method: 'POST', body: { userId } }),
+  removeGroupMember: (id: number, userId: number) =>
+    request<void>(`/groups/${id}/members/${userId}`, { method: 'DELETE' }),
+  agenda: () => request<Activity[]>('/activities'),
+  activity: (id: number) => request<Activity>(`/activities/${id}`),
+  createActivity: (groupId: number, body: ActivityInput) =>
+    request<Activity>(`/groups/${groupId}/activities`, { method: 'POST', body }),
+  updateActivity: (id: number, body: ActivityInput) =>
+    request<Activity>(`/activities/${id}`, { method: 'PUT', body }),
+  deleteActivity: (id: number) => request<void>(`/activities/${id}`, { method: 'DELETE' }),
+  answerActivity: (id: number, answer: ActivityAnswer | null) =>
+    request<Activity>(`/activities/${id}/answer`, { method: 'PUT', body: { answer } }),
+  /** Who may start groups. Super-admin only. */
+  groupsAccess: () => request<Person[]>('/groups-access'),
+  setGroupsAccess: (login: string, granted: boolean) =>
+    request<Person>('/groups-access', { method: 'PUT', body: { login, granted } })
 };
 
 /** Why a song asked for by title was not stored. See `SkippedSongReason` on the server. */
@@ -834,4 +868,83 @@ export interface CzCareer {
   trophies: string[];
   heroPerks: string[];
   gmPerks: string[];
+}
+
+/* ------------------------------------------------ friends, groups, activities */
+
+/** Mirrors `groups-service` on the server. */
+export interface Person {
+  id: number;
+  login: string;
+}
+
+export type FriendLink = 'none' | 'friend' | 'incoming' | 'outgoing';
+
+/** What the bar needs to know: whether to show the way in, and what waits behind it. */
+export interface SocialSummary {
+  canStart: boolean;
+  superAdmin: boolean;
+  groups: number;
+  incoming: number;
+  unanswered: number;
+}
+
+export interface FriendLists {
+  friends: Person[];
+  incoming: Person[];
+  outgoing: Person[];
+}
+
+export interface GroupSummary {
+  id: number;
+  name: string;
+  description: string;
+  owner: Person;
+  isOwner: boolean;
+  members: number;
+  upcoming: number;
+  next: { id: number; title: string; startsAt: string } | null;
+}
+
+export interface GroupDetail {
+  id: number;
+  name: string;
+  description: string;
+  owner: Person;
+  isOwner: boolean;
+  members: Person[];
+  upcoming: Activity[];
+  past: Activity[];
+}
+
+export type ActivityAnswer = 'yes' | 'maybe' | 'no';
+
+export type Illustration = { kind: 'youtube'; id: string } | { kind: 'image'; url: string };
+
+export interface Activity {
+  id: number;
+  group: { id: number; name: string };
+  author: Person;
+  title: string;
+  description: string;
+  place: string;
+  startsAt: string;
+  endsAt: string;
+  mediaUrl: string;
+  illustration: Illustration | null;
+  maxPlaces: number | null;
+  counts: Record<ActivityAnswer, number>;
+  mine: ActivityAnswer | null;
+  canEdit: boolean;
+  answers?: Record<ActivityAnswer, Person[]>;
+}
+
+export interface ActivityInput {
+  title: string;
+  description: string;
+  place: string;
+  startsAt: string;
+  endsAt: string;
+  mediaUrl: string;
+  maxPlaces: number | null;
 }

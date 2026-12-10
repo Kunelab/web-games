@@ -43,6 +43,10 @@ export type ErasureReport = Record<string, number>;
  * playlists; `Cosmetics`, `MafiaTemplates` and `PasswordResets` cascade off the
  * user row; `BugReports.user_id` is set to null by its own constraint, so a
  * report survives as a description of a fault with nobody's name on it.
+ * `Friendships`, `GroupMembers` and `ActivityAnswers` cascade off the user row
+ * too, and so do the `Groups` they own and the `Activities` they planned, with
+ * everything planned in those groups: a group is its owner's, and a plan is
+ * its author's, like a playlist.
  *
  * One transaction, so a failure halfway leaves the account intact rather than
  * partly erased.

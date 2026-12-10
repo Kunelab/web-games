@@ -3,6 +3,7 @@ import type { en } from './en.js';
 import { rolesFr } from './roles-fr.js';
 import { atelierFr } from './atelier-fr.js';
 import { coronazFr } from './coronaz-fr.js';
+import { groupsFr } from './groups-fr.js';
 import { lobbyFr } from './lobby-fr.js';
 import { notesFr } from './notes-fr.js';
 import { playFr } from './play-fr.js';
@@ -25,6 +26,7 @@ export const fr: TranslationOf<typeof en> = {
   ...rolesFr,
   ...atelierFr,
   ...coronazFr,
+  ...groupsFr,
   ...lobbyFr,
   ...notesFr,
   ...playFr,

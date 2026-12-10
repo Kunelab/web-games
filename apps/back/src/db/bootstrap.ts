@@ -21,6 +21,7 @@ const statements = [
     "created_at" TEXT DEFAULT CURRENT_TIMESTAMP,
     "last_modified" TEXT DEFAULT CURRENT_TIMESTAMP,
     "last_login" TEXT,
+    "groups_access" INTEGER NOT NULL DEFAULT 0,
     "createdAt" TEXT NOT NULL,
     "updatedAt" TEXT NOT NULL
   )`,
@@ -366,6 +367,54 @@ const statements = [
     "recent" REAL NOT NULL DEFAULT 0,
     "last_played_at" TEXT
   )`,
+
+  // Friends, their groups, and what the groups plan. See schema.ts.
+  `CREATE TABLE IF NOT EXISTS "Friendships" (
+    "user_id" INTEGER NOT NULL REFERENCES "Users" ("id") ON DELETE CASCADE,
+    "friend_id" INTEGER NOT NULL REFERENCES "Users" ("id") ON DELETE CASCADE,
+    "status" TEXT NOT NULL DEFAULT 'pending',
+    "created_at" TEXT DEFAULT CURRENT_TIMESTAMP,
+    "accepted_at" TEXT,
+    PRIMARY KEY ("user_id", "friend_id")
+  )`,
+  `CREATE INDEX IF NOT EXISTS "Friendships_friend_id_idx" ON "Friendships" ("friend_id")`,
+  `CREATE TABLE IF NOT EXISTS "Groups" (
+    "id" INTEGER PRIMARY KEY AUTOINCREMENT,
+    "owner_id" INTEGER NOT NULL REFERENCES "Users" ("id") ON DELETE CASCADE,
+    "name" TEXT NOT NULL,
+    "description" TEXT NOT NULL DEFAULT '',
+    "created_at" TEXT DEFAULT CURRENT_TIMESTAMP
+  )`,
+  `CREATE TABLE IF NOT EXISTS "GroupMembers" (
+    "group_id" INTEGER NOT NULL REFERENCES "Groups" ("id") ON DELETE CASCADE,
+    "user_id" INTEGER NOT NULL REFERENCES "Users" ("id") ON DELETE CASCADE,
+    "added_at" TEXT DEFAULT CURRENT_TIMESTAMP,
+    PRIMARY KEY ("group_id", "user_id")
+  )`,
+  `CREATE INDEX IF NOT EXISTS "GroupMembers_user_id_idx" ON "GroupMembers" ("user_id")`,
+  `CREATE TABLE IF NOT EXISTS "Activities" (
+    "id" INTEGER PRIMARY KEY AUTOINCREMENT,
+    "group_id" INTEGER NOT NULL REFERENCES "Groups" ("id") ON DELETE CASCADE,
+    "user_id" INTEGER NOT NULL REFERENCES "Users" ("id") ON DELETE CASCADE,
+    "title" TEXT NOT NULL,
+    "description" TEXT NOT NULL DEFAULT '',
+    "place" TEXT NOT NULL DEFAULT '',
+    "media_url" TEXT NOT NULL DEFAULT '',
+    "starts_at" TEXT NOT NULL,
+    "ends_at" TEXT NOT NULL,
+    "max_places" INTEGER,
+    "created_at" TEXT DEFAULT CURRENT_TIMESTAMP,
+    "updated_at" TEXT DEFAULT CURRENT_TIMESTAMP
+  )`,
+  `CREATE INDEX IF NOT EXISTS "Activities_group_id_idx" ON "Activities" ("group_id", "starts_at")`,
+  `CREATE TABLE IF NOT EXISTS "ActivityAnswers" (
+    "activity_id" INTEGER NOT NULL REFERENCES "Activities" ("id") ON DELETE CASCADE,
+    "user_id" INTEGER NOT NULL REFERENCES "Users" ("id") ON DELETE CASCADE,
+    "answer" TEXT NOT NULL,
+    "answered_at" TEXT DEFAULT CURRENT_TIMESTAMP,
+    PRIMARY KEY ("activity_id", "user_id")
+  )`,
+  `CREATE INDEX IF NOT EXISTS "ActivityAnswers_user_id_idx" ON "ActivityAnswers" ("user_id")`,
   `CREATE INDEX IF NOT EXISTS "Media_user_id_idx" ON "Media" ("user_id")`,
   `CREATE INDEX IF NOT EXISTS "Media_kind_idx" ON "Media" ("kind")`,
   `CREATE INDEX IF NOT EXISTS "Media_category_idx" ON "Media" ("category")`,
@@ -418,6 +467,8 @@ function enforceUniqueLogins(sqlite: Database, warn: (message: string) => void):
  * it safe to run on every boot.
  */
 const addedColumns: { table: string; column: string; definition: string; fill?: string }[] = [
+  // Who may start groups of friends. See `groups-service`.
+  { table: 'Users', column: 'groups_access', definition: 'INTEGER NOT NULL DEFAULT 0' },
   // The recording's length, which is how a clip is kept clear of a music video's skit.
   { table: 'BlindtestSeeds', column: 'duration', definition: 'INTEGER' },
   // Where each genre's top tenth starts, for the easy end of the scale.
