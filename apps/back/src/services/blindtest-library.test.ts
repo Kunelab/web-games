@@ -25,7 +25,7 @@ process.on('exit', () => {
   }
 });
 
-const { correctLibraryRound, findExtremeFlags, rememberPlayedRound, replayOdds, replayWeight } =
+const { correctLibraryRound, findExtremeFlags, rememberPlayedRound, replayOdds, replayWeight, setLibraryDifficulty } =
   await import('./blindtest-library.js');
 const { deleteRedundantDuplicates, findLibraryDuplicates, withoutHiddenDuplicates } =
   await import('./blindtest-duplicates.js');
@@ -163,5 +163,24 @@ describe('the ends of the scale, for the admin', () => {
     assert.equal(flags.get(unscored.id), 'unscored');
     assert.equal(flags.has(middle.id), false);
     assert.equal(flags.has(byHand.id), false);
+  });
+
+  it("takes a difficulty typed into the table as the admin's, and stops listing it", async () => {
+    const round = await keptAt('extremeaaa5', 3);
+    assert.ok((await findExtremeFlags()).some((flag) => flag.mediaId === round.id));
+
+    const saved = await setLibraryDifficulty(round.id, 40);
+    const { difficulty, difficultyBy, ...rest } = saved?.payload as Record<string, unknown>;
+    assert.equal(difficulty, 40);
+    assert.equal(difficultyBy, 'human');
+    // The rest of the payload is left as it was.
+    const { difficulty: _was, difficultyBy: _by, ...kept } = round.payload as Record<string, unknown>;
+    assert.deepEqual(rest, kept);
+    assert.equal((rest.fame as { looked?: boolean }).looked, true);
+    assert.ok(!(await findExtremeFlags()).some((flag) => flag.mediaId === round.id));
+  });
+
+  it('touches catalogue rounds only', async () => {
+    assert.equal(await setLibraryDifficulty(987_654, 40), null);
   });
 });

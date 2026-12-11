@@ -372,6 +372,37 @@ export async function correctLibraryRound(
 }
 
 /**
+ * An admin's difficulty for one catalogue round, typed into the catalogue's table.
+ *
+ * Marked as a person's (`withHandEdits`), so a rescoring keeps it and the
+ * extremes list stops asking about it, and `last_modified` is stamped the way
+ * the media editor's save stamps it. Only the number changes: the rest of the
+ * payload is written back as it was, keys the schema does not know included.
+ * Catalogue rows only, ownerless blind tests. Returns the round as saved, or
+ * null when there is no such round.
+ */
+export async function setLibraryDifficulty(mediaId: number, difficulty: number): Promise<MediaView | null> {
+  const [row] = await db
+    .select()
+    .from(media)
+    .where(and(eq(media.id, mediaId), isNull(media.user_id), eq(media.kind, 'blindtest')))
+    .limit(1);
+  if (!row) return null;
+
+  const before = (toMediaView(row).payload ?? {}) as Record<string, unknown>;
+  const rating = Math.min(100, Math.max(0, Math.round(difficulty)));
+  if (before.difficulty === rating) return toMediaView(row);
+
+  const payload = withHandEdits(before, { ...before, difficulty: rating } as BlindtestPayload);
+  const [updated] = await db
+    .update(media)
+    .set({ payload: JSON.stringify(payload), last_modified: new Date().toISOString() })
+    .where(eq(media.id, row.id))
+    .returning();
+  return updated ? toMediaView(updated) : null;
+}
+
+/**
  * Throws away the library's entry for a recording.
  *
  * The room is the only thing that can tell a good round from a plausible-looking

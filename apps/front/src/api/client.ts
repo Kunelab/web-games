@@ -660,6 +660,15 @@ export const api = {
       method: 'POST',
       body: { mediaId, genreId, allByArtist, ...(alsoIn ? { alsoIn } : {}) }
     }),
+  /**
+   * A catalogue round's difficulty, set by hand from the catalogue's table, so
+   * no rescoring moves it again. Returns the round as saved. Admin only.
+   */
+  blindtestSetDifficulty: (mediaId: number, difficulty: number) =>
+    request<{ item: MediaItem }>('/blindtest/library/difficulty', {
+      method: 'POST',
+      body: { mediaId, difficulty }
+    }),
   /** Rewrites every old `field.work` prompt whose genre is known. */
   blindtestFixLabels: () => request<{ fixed: number }>('/blindtest/library/fix-labels', { method: 'POST' }),
   /**

@@ -43,6 +43,7 @@ import { Badge, Button, Chip, Dialog, Field, IconButton, Input, Loading, Select,
 import { GeneratedFilterChips } from '../ui/GeneratedFilterChips';
 import { Pagination } from '../ui/Pagination';
 import { CatalogueRequests } from './CatalogueRequests';
+import { CatalogueTable } from './CatalogueTable';
 import './library.css';
 import './playlists.css';
 
@@ -282,6 +283,22 @@ const EXTREME_REASON_KEYS: Record<ExtremeDoubt, MsgKey> = {
 /** Every row, the rows with any problem, or the rows with one problem in particular. */
 type ProblemFilter = null | 'any' | Problem;
 
+/**
+ * How an admin reads the catalogue: the playlist's list, or the table sorted
+ * by difficulty with the numbers and genres edited in the row. Remembered on
+ * this device, since a curator who works from the table wants it back.
+ */
+type CatalogueView = 'list' | 'table';
+const CATALOGUE_VIEW_KEY = 'kune.catalogue.view';
+
+function storedCatalogueView(): CatalogueView {
+  try {
+    return localStorage.getItem(CATALOGUE_VIEW_KEY) === 'table' ? 'table' : 'list';
+  } catch {
+    return 'list';
+  }
+}
+
 /** Which genres an entry could move to: the ones asking for the answers it has. */
 function shapeOfItem(item: MediaItem): BlindtestGenre['answerShape'] {
   return item.answers.some((answer) => answer.key === 'work') ? 'work' : 'artist-title';
@@ -361,6 +378,16 @@ function Editor({ playlist, library, libraryLoading, onSaved }: EditorProps) {
   const [refiledItems, setRefiledItems] = useState<ReadonlyMap<number, MediaItem>>(() => new Map());
   /** The round whose proposed video is being accepted or refused, and which of the two. */
   const [proposalBusy, setProposalBusy] = useState<{ id: number; answer: 'accept' | 'reject' } | null>(null);
+  const [catalogueView, setCatalogueView] = useState<CatalogueView>(storedCatalogueView);
+
+  function chooseCatalogueView(view: CatalogueView) {
+    setCatalogueView(view);
+    try {
+      localStorage.setItem(CATALOGUE_VIEW_KEY, view);
+    } catch {
+      // A private window without storage only forgets the choice.
+    }
+  }
 
   const byId = useMemo(() => {
     const map = new Map<number, MediaItem>();
@@ -384,6 +411,7 @@ function Editor({ playlist, library, libraryLoading, onSaved }: EditorProps) {
   /** The shared catalogue, which the endless blind test finds by this very name. */
   const isCatalogue = playlist.user_id === null && playlist.name === EVERYTHING_PLAYLIST_NAME;
   const curating = admin && isCatalogue;
+  const tableView = curating && catalogueView === 'table';
   const duplicates = useAsync(
     () =>
       curating ? api.blindtestDuplicates() : Promise.resolve({ groups: [], pairs: [], hidden: [], redundant: [] }),
@@ -872,7 +900,7 @@ function Editor({ playlist, library, libraryLoading, onSaved }: EditorProps) {
         />
       </div>
 
-      <div className="pl-editor">
+      <div className={`pl-editor${tableView ? ' is-wide' : ''}`}>
         <section className="pl-panel">
           <header className="pl-panel-head">
             <h2 className="pl-panel-title">{t(msg('ple.inPlaylist'))}</h2>
@@ -916,13 +944,25 @@ function Editor({ playlist, library, libraryLoading, onSaved }: EditorProps) {
             <CatalogueRequests genres={catalog.data.genres.filter((genre) => !genre.facet)} />
           )}
 
-          {(chosen.length > PAGE_SIZE ||
+          {(curating ||
+            chosen.length > PAGE_SIZE ||
             chosenSearch ||
             problemCount > 0 ||
             problemFilter ||
             playlistGenres.length > 1 ||
             genreFilter !== null) && (
             <div style={{ padding: 'var(--space-3) var(--space-4)' }} className="stack-3">
+              {curating && (
+                <div className="filters" role="group" aria-label={t(msg('ple.view.label'))}>
+                  <span className="filters-label">{t(msg('ple.view.label'))}</span>
+                  <Chip active={catalogueView === 'list'} onClick={() => chooseCatalogueView('list')}>
+                    {t(msg('ple.view.list'))}
+                  </Chip>
+                  <Chip active={catalogueView === 'table'} onClick={() => chooseCatalogueView('table')}>
+                    {t(msg('ple.view.table'))}
+                  </Chip>
+                </div>
+              )}
               {/*
                 Offered once the list runs past a page, which no hand-built quiz
                 does and the shared catalogue does many times over.
@@ -986,7 +1026,67 @@ function Editor({ playlist, library, libraryLoading, onSaved }: EditorProps) {
             </div>
           )}
 
-          {chosen.length === 0 ? (
+          {tableView ? (
+            <CatalogueTable
+              rows={shownChosen}
+              byId={byId}
+              filterKey={`${chosenSearch}|${problemFilter}|${genreFilter}|${order.length}`}
+              genres={catalog.data?.genres ?? []}
+              genreName={genreName}
+              difficultyDoubt={(item) => {
+                const flag = extremeById.get(item.id);
+                // Set by hand since the flags were loaded: never listed again, by the server's own rule.
+                const byHand = (item.payload as { difficultyBy?: unknown } | null)?.difficultyBy === 'human';
+                return flag && !byHand
+                  ? t(msg(EXTREME_REASON_KEYS[flag.reason], { difficulty: flag.difficulty }))
+                  : null;
+              }}
+              onSaved={(saved) =>
+                setRefiledItems((current) => {
+                  const next = new Map(current);
+                  for (const entry of saved) next.set(entry.id, entry);
+                  return next;
+                })
+              }
+              actions={(item) => (
+                <>
+                  {clipOf(item) && (
+                    <IconButton
+                      icon={<PlayIcon />}
+                      label={t(msg('ple.listen.open', { title: item.title }))}
+                      onClick={() => setListening(item)}
+                    />
+                  )}
+                  <IconButton
+                    icon={<GenreIcon />}
+                    className={genreFlagById.has(item.id) ? 'pl-dup-flag' : undefined}
+                    label={t(
+                      msg(genreFlagById.has(item.id) ? 'ple.genre.flag' : 'ple.genre.edit', { title: item.title })
+                    )}
+                    onClick={() => openGenre(item)}
+                  />
+                  {dupById.has(item.id) && (
+                    <IconButton
+                      icon={<DuplicateIcon />}
+                      className="pl-dup-flag"
+                      label={t(msg('ple.duplicate.flag', { title: item.title }))}
+                      onClick={() => setDupTargetId(item.id)}
+                    />
+                  )}
+                  <a
+                    className="btn btn-icon"
+                    href={`/bibliotheque/${item.id}`}
+                    target="_blank"
+                    rel="noreferrer"
+                    aria-label={t(msg('ple.editMedia', { title: item.title }))}
+                    title={t(msg('ple.editMedia', { title: item.title }))}
+                  >
+                    <PencilIcon />
+                  </a>
+                </>
+              )}
+            />
+          ) : chosen.length === 0 ? (
             <p className="pl-panel-empty">{t(msg('ple.addFromLibrary'))}</p>
           ) : shownChosen.length === 0 ? (
             <p className="pl-panel-empty">{t(msg('ple.noMatchInPlaylist'))}</p>
@@ -1029,107 +1129,112 @@ function Editor({ playlist, library, libraryLoading, onSaved }: EditorProps) {
               </SortableContext>
             </DndContext>
           )}
-          <Pagination
-            page={chosenPaged.page}
-            pageCount={chosenPaged.pageCount}
-            start={chosenPaged.start}
-            shown={chosenPaged.pageItems.length}
-            total={chosenPaged.total}
-            onPage={chosenPaged.setPage}
-            anchor={chosenRef}
-          />
+          {!tableView && (
+            <Pagination
+              page={chosenPaged.page}
+              pageCount={chosenPaged.pageCount}
+              start={chosenPaged.start}
+              shown={chosenPaged.pageItems.length}
+              total={chosenPaged.total}
+              onPage={chosenPaged.setPage}
+              anchor={chosenRef}
+            />
+          )}
         </section>
 
-        <section className="pl-panel">
-          <header className="pl-panel-head">
-            <h2 className="pl-panel-title">{t(msg('ple.library'))}</h2>
-            <span className="pl-panel-count">{t(msg('ple.available', { count: available.length }))}</span>
-          </header>
+        {/* The table takes the whole width: nothing is added to the catalogue from a library. */}
+        {!tableView && (
+          <section className="pl-panel">
+            <header className="pl-panel-head">
+              <h2 className="pl-panel-title">{t(msg('ple.library'))}</h2>
+              <span className="pl-panel-count">{t(msg('ple.available', { count: available.length }))}</span>
+            </header>
 
-          <div style={{ padding: 'var(--space-3) var(--space-4)' }} className="stack-3">
-            <Input
-              type="search"
-              value={search}
-              placeholder={t(msg('ple.search'))}
-              aria-label={t(msg('ple.searchLabel'))}
-              onChange={(event) => setSearch(event.target.value)}
-            />
-            <div className="filters">
-              <Chip active={!kindFilter} onClick={() => setKindFilter('')}>
-                {t(msg('lib.all'))}
-              </Chip>
-              {kinds.map((kind) => (
-                <Chip
-                  key={kind}
-                  active={kindFilter === kind}
-                  dotColor={kindColor(kind)}
-                  onClick={() => setKindFilter(kindFilter === kind ? '' : kind)}
-                >
-                  {t(kindName(kind))}
+            <div style={{ padding: 'var(--space-3) var(--space-4)' }} className="stack-3">
+              <Input
+                type="search"
+                value={search}
+                placeholder={t(msg('ple.search'))}
+                aria-label={t(msg('ple.searchLabel'))}
+                onChange={(event) => setSearch(event.target.value)}
+              />
+              <div className="filters">
+                <Chip active={!kindFilter} onClick={() => setKindFilter('')}>
+                  {t(msg('lib.all'))}
                 </Chip>
-              ))}
+                {kinds.map((kind) => (
+                  <Chip
+                    key={kind}
+                    active={kindFilter === kind}
+                    dotColor={kindColor(kind)}
+                    onClick={() => setKindFilter(kindFilter === kind ? '' : kind)}
+                  >
+                    {t(kindName(kind))}
+                  </Chip>
+                ))}
+              </div>
+
+              {admin && <GeneratedFilterChips value={generatedFilter} onChange={setGeneratedFilter} />}
+
+              {/* Offered only when it would do something more than the row buttons
+                already do: for one item it is the same press with a longer walk. */}
+              {available.length > 1 && (
+                <Button variant="secondary" size="sm" onClick={addAll}>
+                  {t(msg('ple.addAll', { count: available.length }))}
+                </Button>
+              )}
             </div>
 
-            {admin && <GeneratedFilterChips value={generatedFilter} onChange={setGeneratedFilter} />}
+            {libraryLoading && <Loading />}
 
-            {/* Offered only when it would do something more than the row buttons
-                already do: for one item it is the same press with a longer walk. */}
-            {available.length > 1 && (
-              <Button variant="secondary" size="sm" onClick={addAll}>
-                {t(msg('ple.addAll', { count: available.length }))}
-              </Button>
-            )}
-          </div>
-
-          {libraryLoading && <Loading />}
-
-          {!libraryLoading && available.length === 0 ? (
-            <p className="pl-panel-empty">
-              {library.length === 0 ? (
-                <>
-                  {t(msg('ple.libraryEmpty'))}{' '}
-                  <Link to="/bibliotheque/nouveau" className="link-quiet">
-                    {t(msg('ple.addMedia'))}
-                  </Link>
-                </>
-              ) : (
-                t(msg('ple.nothingLeft'))
-              )}
-            </p>
-          ) : (
-            <ul className="pl-items" ref={availableRef}>
-              {availablePaged.pageItems.map((item) => (
-                <li className="pl-item" key={item.id}>
-                  <span />
-                  <span className="pl-item-bar" style={{ background: kindColor(item.kind) }} aria-hidden="true" />
-                  <span className="pl-item-main">
-                    <span className="pl-item-title">{item.title}</span>
-                    <span className="pl-item-meta">
-                      {t(kindName(item.kind))}
-                      {item.category ? ` · ${item.category}` : ''}
-                      {isGenerated(item) && t(msg('lib.generatedMeta'))}
-                      {!item.readiness.ready && t(msg('ple.unfinishedMeta'))}
+            {!libraryLoading && available.length === 0 ? (
+              <p className="pl-panel-empty">
+                {library.length === 0 ? (
+                  <>
+                    {t(msg('ple.libraryEmpty'))}{' '}
+                    <Link to="/bibliotheque/nouveau" className="link-quiet">
+                      {t(msg('ple.addMedia'))}
+                    </Link>
+                  </>
+                ) : (
+                  t(msg('ple.nothingLeft'))
+                )}
+              </p>
+            ) : (
+              <ul className="pl-items" ref={availableRef}>
+                {availablePaged.pageItems.map((item) => (
+                  <li className="pl-item" key={item.id}>
+                    <span />
+                    <span className="pl-item-bar" style={{ background: kindColor(item.kind) }} aria-hidden="true" />
+                    <span className="pl-item-main">
+                      <span className="pl-item-title">{item.title}</span>
+                      <span className="pl-item-meta">
+                        {t(kindName(item.kind))}
+                        {item.category ? ` · ${item.category}` : ''}
+                        {isGenerated(item) && t(msg('lib.generatedMeta'))}
+                        {!item.readiness.ready && t(msg('ple.unfinishedMeta'))}
+                      </span>
                     </span>
-                  </span>
-                  <IconButton
-                    icon={<PlusIcon />}
-                    label={t(msg('ple.add', { title: item.title }))}
-                    onClick={() => add(item.id)}
-                  />
-                </li>
-              ))}
-            </ul>
-          )}
-          <Pagination
-            page={availablePaged.page}
-            pageCount={availablePaged.pageCount}
-            start={availablePaged.start}
-            shown={availablePaged.pageItems.length}
-            total={availablePaged.total}
-            onPage={availablePaged.setPage}
-            anchor={availableRef}
-          />
-        </section>
+                    <IconButton
+                      icon={<PlusIcon />}
+                      label={t(msg('ple.add', { title: item.title }))}
+                      onClick={() => add(item.id)}
+                    />
+                  </li>
+                ))}
+              </ul>
+            )}
+            <Pagination
+              page={availablePaged.page}
+              pageCount={availablePaged.pageCount}
+              start={availablePaged.start}
+              shown={availablePaged.pageItems.length}
+              total={availablePaged.total}
+              onPage={availablePaged.setPage}
+              anchor={availableRef}
+            />
+          </section>
+        )}
       </div>
 
       <Dialog

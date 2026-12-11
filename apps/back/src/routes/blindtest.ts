@@ -8,7 +8,7 @@ import { GameManager } from '../game/manager.js';
 import { GENRES, SECTIONS, catalogAvailable, genreById } from '../services/blindtest-catalog.js';
 import { countAvailable, dealRounds, emptyHistory } from '../services/blindtest-draw.js';
 import { libraryGaps } from '../services/blindtest-gaps.js';
-import { catalogueKeys, countLibrary, findExtremeFlags } from '../services/blindtest-library.js';
+import { catalogueKeys, countLibrary, findExtremeFlags, setLibraryDifficulty } from '../services/blindtest-library.js';
 import {
   deleteRedundantDuplicates,
   dismissDuplicateFlags,
@@ -369,6 +369,31 @@ const blindtestRoutes: FastifyPluginAsyncZod = async (app) => {
     }
     return { flags: await findExtremeFlags() };
   });
+
+  /**
+   * A catalogue round's difficulty, set by an admin from the catalogue's table.
+   * Kept by every rescoring afterwards; see `setLibraryDifficulty`.
+   */
+  app.post(
+    '/blindtest/library/difficulty',
+    {
+      preHandler: app.requireAuth,
+      schema: {
+        body: z.object({
+          mediaId: z.coerce.number().int().positive(),
+          difficulty: z.number().int().min(0).max(100)
+        })
+      }
+    },
+    async (request) => {
+      if (!isAdmin(request.currentUser)) {
+        throw app.httpErrors.forbidden('Réservé à un administrateur');
+      }
+      const item = await setLibraryDifficulty(request.body.mediaId, request.body.difficulty);
+      if (!item) throw app.httpErrors.notFound('Entrée du catalogue introuvable');
+      return { item };
+    }
+  );
 
   /** "This genre is right", for as long as the entry keeps it. */
   app.post(
